@@ -129,6 +129,14 @@ def fmt_delta(delta: int) -> str:
 # ── Main ──────────────────────────────────────────────────────────────────────
 def main() -> None:
     now_caracas = datetime.now(timezone.utc).astimezone(VET)
+    # FECHA (opcional, DD-MM-YYYY o YYYY-MM-DD): rehacer el reporte de un día pasado, como si se hubiera
+    # generado a la hora normal (2 PM VET) de ese día.
+    fecha = (os.environ.get("FECHA") or "").strip()
+    reenvio = bool(fecha)
+    if reenvio:
+        fmt = "%Y-%m-%d" if fecha[4:5] == "-" else "%d-%m-%Y"
+        d = datetime.strptime(fecha, fmt)
+        now_caracas = VET.localize(datetime(d.year, d.month, d.day, 14, 0))
     today_start = now_caracas.replace(hour=0, minute=0, second=0, microsecond=0)
     today_end   = today_start + timedelta(days=1)
     today       = now_caracas.date()
@@ -240,7 +248,8 @@ def main() -> None:
 
     # ── Mensaje Discord ───────────────────────────────────────────────────────
     body  = f"Fecha: {now_caracas.strftime('%d-%m-%Y')}\n"
-    body += f"Generado: {now_caracas.strftime('%H:%M')} (24h)\n\n"
+    body += (f"Generado: reenvío del reporte de ese día\n\n" if reenvio
+             else f"Generado: {now_caracas.strftime('%H:%M')} (24h)\n\n")
     body += f"A TIEMPO:\n{lines(on_time)}\n\n"
     body += f"TARDE:\n{lines(late)}\n\n"
     body += f"FUERA DE RANGO:\n{lines(out)}\n\n"

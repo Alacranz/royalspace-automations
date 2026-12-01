@@ -1,11 +1,16 @@
 name: Asistencia Diaria
 
 # Venezuela Standard Time = UTC-4 (sin DST)
-# 10:30 AM VET = 14:30 UTC
+# 2:00 PM VET — lo dispara el scheduler del bot en Railway (manychat/main.py), no `schedule:`
 # Se ejecuta L-S; sábados solo reporta a Clara y Edixon Cordova (desde 2026-10-17)
 
 on:
-  workflow_dispatch: # permite ejecución manual desde GitHub
+  workflow_dispatch: # lo dispara Railway; también a mano desde GitHub
+    inputs:
+      fecha:
+        description: "Rehacer el reporte de un día pasado (DD-MM-YYYY). Vacío = hoy"
+        required: false
+        default: ""
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -36,3 +41,4 @@ jobs:
           JIBBLE_CLIENT_SECRET:       ${{ secrets.JIBBLE_CLIENT_SECRET }}
           JIBBLE_ORG_ID:              ${{ secrets.JIBBLE_ORG_ID }}
           DISCORD_WEBHOOK_ASISTENCIA: ${{ secrets.DISCORD_WEBHOOK_ASISTENCIA }}
+          FECHA:                      ${{ inputs.fecha }}
