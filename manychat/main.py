@@ -859,6 +859,23 @@ def start_github_scheduler() -> None:
         misfire_grace_time=1800,
     )
 
+    # Asistencia — antes con `schedule:` de GitHub, que llegaba con 7-14 h de atraso (el lunes 30-nov corrió
+    # a las 00:50 VET del martes y reportó el día nuevo, sin entradas). Diaria L-S 10:30 AM VET; mensual día 1 10:00.
+    scheduler.add_job(
+        dispatch_github_workflow,
+        CronTrigger(day_of_week="mon-sat", hour=10, minute=30, timezone="America/Caracas"),
+        args=["asistencia_diaria.yml"],
+        id="asistencia_diaria",
+        misfire_grace_time=1800,
+    )
+    scheduler.add_job(
+        dispatch_github_workflow,
+        CronTrigger(day=1, hour=10, minute=0, timezone="America/Caracas"),
+        args=["asistencia_mensual.yml"],
+        id="asistencia_mensual",
+        misfire_grace_time=1800,
+    )
+
     scheduler.start()
     print("[github_dispatch] Scheduler externo iniciado (true_profit + mb_daily_summary + alertas meta/llamadas "
           "+ revisor de Messenger L-M-V)")
