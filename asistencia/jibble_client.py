@@ -6,7 +6,7 @@ Royalspace 2026
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 import pytz
@@ -32,6 +32,11 @@ JIBBLE_ENTRIES_URL     = "https://time-tracking.prod.jibble.io/v1/TimeEntries"
 
 # Venezuela Standard Time — UTC-4, sin horario de verano
 VET = pytz.timezone("America/Caracas")
+
+# Días libres para todos (feriados que decide Edwar): no hay reporte diario y no penalizan en el mensual.
+DIAS_LIBRES = {
+    date(2026, 11, 26), date(2026, 11, 27), date(2026, 11, 28),  # Thanksgiving 2026 (jue-vie-sáb)
+}
 
 # Rango razonable de entrada (para resolver ambigüedad UTC vs local)
 REASONABLE_START = (6, 0)   # 06:00

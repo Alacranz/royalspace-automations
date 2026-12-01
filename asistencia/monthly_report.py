@@ -34,6 +34,7 @@ from openpyxl.utils import get_column_letter
 
 sys.path.insert(0, os.path.dirname(__file__))
 from jibble_client import (
+    DIAS_LIBRES,
     VET,
     get_people,
     get_time_entries_page,
@@ -170,7 +171,9 @@ def classify(hour: int, minute: int, name: str, d: date) -> str:
 
 
 def is_workday(d: datetime, person_name: str = "") -> bool:
-    """Lunes-Viernes para todos. Sábado también cuenta para SATURDAY_WORKERS."""
+    """Lunes-Viernes para todos. Sábado también cuenta para SATURDAY_WORKERS. DIAS_LIBRES no cuentan."""
+    if d.date() in DIAS_LIBRES:
+        return False
     wd = d.weekday()
     if wd < 5:
         return True

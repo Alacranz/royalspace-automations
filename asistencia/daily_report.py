@@ -29,6 +29,7 @@ import requests
 # Asegurar que Python encuentre jibble_client en el mismo directorio
 sys.path.insert(0, os.path.dirname(__file__))
 from jibble_client import (
+    DIAS_LIBRES,
     VET,
     get_people,
     get_time_entries_page,
@@ -144,6 +145,10 @@ def main() -> None:
 
     token = get_token(CLIENT_ID, CLIENT_SECRET)
     print("Token OK")
+
+    if today in DIAS_LIBRES:
+        print(f"{today} es día libre — no hay reporte de asistencia.")
+        return
 
     is_saturday = now_caracas.weekday() == 5
     saturday_workers = saturday_workers_for(now_caracas.date())
