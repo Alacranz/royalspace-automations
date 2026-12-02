@@ -48,8 +48,9 @@ _cfg: dict = {}
 
 
 def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=None, proxima_apertura=None,
-               aviso_feriado=None, es_baja=None) -> None:
+               aviso_feriado=None, es_baja=None, sin_respuesta=None) -> None:
     _cfg.update(responder=responder, chat_request=chat_request, get_conn=get_conn,
+                sin_respuesta=sin_respuesta or (lambda texto: False),
                 detectar_idioma=detectar_idioma, abierto=abierto or (lambda: True),
                 proxima_apertura=proxima_apertura or (lambda lang="es": "mañana"),
                 aviso_feriado=aviso_feriado or (lambda lang="es": ""), es_baja=es_baja or (lambda texto: False))
@@ -73,6 +74,7 @@ def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=
     threading.Thread(target=_inventario_y_limpieza, daemon=True).start()
     threading.Thread(target=_crear_etiquetas_base, daemon=True).start()
     threading.Thread(target=_rehacer_idiomas, daemon=True).start()
+    threading.Thread(target=_rescate_zip, daemon=True).start()
 
 
 _ultima_purga = [0.0]
@@ -238,6 +240,63 @@ def _inventario_y_limpieza() -> None:
         sin_ad = [(k, v) for k, v in cuenta.most_common() if not k.startswith("ad_id.")]
         print(f"[messenger] INVENTARIO {nombre}: {len(ets)} etiquetas ({sum(v for k, v in cuenta.items() if k.startswith('ad_id.'))} de anuncios) · " +
               " · ".join(f"{k}×{v}" for k, v in sin_ad), flush=True)
+
+
+_RESCATE = {
+    "es": "¡Gracias por tu paciencia! 😊 Ya revisamos y te podemos ayudar: llámanos ahora y te conectamos con un "
+          "dentista disponible cerca de ti. Al llamar presiona 1 para español y luego marca tu código postal de 5 dígitos.",
+    "en": "Thanks for your patience! 😊 We checked and we can help you: call us now and we'll connect you with an "
+          "available dentist near you. When you call, have your 5-digit zip code ready and type it when asked.",
+}
+
+
+def _rescate_zip() -> None:
+    """Una sola vez (2-dic-2026): entre el 1 y el 2 de diciembre la IA pasó a 'Sugerir zip' chats que solo dieron su
+    ZIP después de preguntar la dirección (no porque no les contestaran). A los que ningún MB respondió y siguen
+    dentro de las 24 h de Meta se les manda a llamar y la IA vuelve a atenderlos."""
+    marca = "2026-12-02"
+    with _cfg["get_conn"]() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS fb_sistema (clave TEXT PRIMARY KEY, valor TEXT, ts INTEGER)")
+        f = c.execute("SELECT valor FROM fb_sistema WHERE clave='rescate_zip'").fetchone()
+        if f and f[0] == marca:
+            return
+        c.execute("INSERT OR REPLACE INTO fb_sistema VALUES ('rescate_zip', ?, ?)", (marca, int(time.time())))
+    time.sleep(90)
+    desde, ahora = 1796144880, time.time()  # 1-dic-2026 17:08 UTC: salió la regla de la dirección
+    with _cfg["get_conn"]() as c:
+        filas = c.execute("""SELECT e.page_id, e.psid, e.ts, s.pausado, s.otra_app, s.ult_usuario, s.idioma
+                             FROM fb_etiquetado e JOIN fb_estado s ON s.page_id = e.page_id AND s.psid = e.psid
+                             WHERE e.nombre = ? AND e.ts >= ?""", (ETIQUETA_MANUAL, desde)).fetchall()
+    cuenta = {"enviados": 0, "atendido_por_mb": 0, "fuera_24h": 0, "falla_real": 0, "baja": 0, "error": 0}
+    for pid, psid, ts, pausado, otra, ult, idioma in filas:
+        quien = hashlib.sha256(psid.encode()).hexdigest()[:8]
+        if otra and otra >= ts:
+            cuenta["atendido_por_mb"] += 1
+            continue
+        if pausado == 1:
+            cuenta["baja"] += 1
+            continue
+        if not ult or ahora - ult > 23 * 3600:
+            cuenta["fuera_24h"] += 1
+            continue
+        with _cfg["get_conn"]() as c:
+            textos = [t for (t,) in c.execute("SELECT content FROM messages WHERE subscriber_id=? AND role='user'",
+                                              (f"fb:{pid}:{psid}",))]
+        if any(_cfg["sin_respuesta"](t or "") for t in textos):
+            cuenta["falla_real"] += 1  # de verdad dijo que no le contestaron: eso lo resuelve un MB
+            continue
+        idioma = idioma if idioma in _RESCATE else "es"
+        if not _enviar(pid, psid, _RESCATE[idioma]):
+            cuenta["error"] += 1
+            continue
+        with _cfg["get_conn"]() as c:
+            c.execute("UPDATE fb_estado SET pausado=0, recordatorios=0 WHERE page_id=? AND psid=?", (pid, psid))
+            c.execute("DELETE FROM fb_etiquetado WHERE page_id=? AND psid=? AND nombre=?", (pid, psid, ETIQUETA_MANUAL))
+        _mandar_tarjeta(pid, psid, idioma)
+        cuenta["enviados"] += 1
+        print(f"[messenger] rescate ZIP · chat {quien} · mandado a llamar", flush=True)
+        time.sleep(2)
+    print(f"[messenger] rescate ZIP terminado · revisados {len(filas)} · {cuenta}", flush=True)
 
 
 def _rehacer_idiomas() -> None:

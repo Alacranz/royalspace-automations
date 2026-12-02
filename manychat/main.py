@@ -1243,7 +1243,8 @@ except ImportError:
 messenger_direct.configurar(responder=responder, chat_request=ChatRequest, get_conn=get_conn,
                             detectar_idioma=detect_language, abierto=is_business_hours,
                             proxima_apertura=get_next_open_label, aviso_feriado=aviso_feriado,
-                            es_baja=is_opt_out)
+                            es_baja=is_opt_out,
+                            sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))))
 app.include_router(messenger_direct.router)
 
 # Revisión periódica del bot (la consume monitoring/messenger_review.py, L-M-V)
