@@ -24,6 +24,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 import time as _time
 import unicodedata
 from contextlib import contextmanager
@@ -900,9 +901,50 @@ except ImportError:
 app = FastAPI(title="Dentista Latino Webhook")
 
 
+_TEL_RE = re.compile(r"\(?\b\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b")
+
+
+def _verificar_telefonos() -> None:
+    """
+    Control al arrancar (solo logs, no manda nada): qué número tiene cada fanpage
+    en MESSENGER_PAGE_PHONES (español / inglés) y si la IA escribió algún número
+    de teléfono en sus respuestas de los últimos 7 días (no debería: el número
+    va solo en el botón y en el mensaje aparte).
+    """
+    try:
+        for pid, nombre in messenger_direct.PAGINAS.items():
+            es, en = messenger_direct._telefono(pid, "es"), messenger_direct._telefono(pid, "en")
+            print(f"[telefonos] {nombre} ({pid}) modo={messenger_direct._modo(pid)} "
+                  f"es={es or 'SIN NÚMERO'} en={en or 'SIN NÚMERO'}", flush=True)
+        configurados = {re.sub(r"\D", "", messenger_direct._telefono(p, i))[-10:]
+                        for p in messenger_direct.PAGINAS for i in ("es", "en")} - {""}
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT subscriber_id, content FROM messages WHERE role='assistant' "
+                "AND created_at >= datetime('now','-7 days')").fetchall()
+        por_pag: dict[str, list[int]] = {}
+        for sid, content in rows:
+            pid = sid.split(":")[1] if sid.startswith("fb:") and sid.count(":") >= 2 else "manychat"
+            tot = por_pag.setdefault(pid, [0, 0, 0])
+            tot[0] += 1
+            for m in _TEL_RE.findall(content or ""):
+                d = re.sub(r"\D", "", m)[-10:]
+                if d in configurados:
+                    tot[1] += 1
+                else:
+                    tot[2] += 1
+        for pid, (n, propios, otros) in por_pag.items():
+            nombre = messenger_direct.PAGINAS.get(pid, pid)
+            print(f"[telefonos] IA 7d {nombre}: {n} respuestas · números nuestros escritos={propios} "
+                  f"· otros números={otros}", flush=True)
+    except Exception as exc:
+        print(f"[telefonos] ERROR en la verificación: {exc}", flush=True)
+
+
 @app.on_event("startup")
 async def startup() -> None:
     init_db()
+    threading.Thread(target=_verificar_telefonos, daemon=True).start()
     try:
         start_github_scheduler()
     except Exception as exc:
