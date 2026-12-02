@@ -554,6 +554,25 @@ def _enviar(page_id: str, psid: str, texto: str) -> bool:
     return ok
 
 
+def _partes(texto: str) -> list[str]:
+    """Respuestas largas en dos burbujas: el primer párrafo y el resto (instrucciones para llamar)."""
+    parrafos = [p.strip() for p in re.split(r"\n\s*\n", texto or "") if p.strip()]
+    if len(parrafos) < 2 or len(texto) < 180:
+        return [texto]
+    return [parrafos[0], "\n\n".join(parrafos[1:])]
+
+
+def _enviar_en_partes(page_id: str, psid: str, texto: str) -> bool:
+    partes = _partes(texto)
+    for i, parte in enumerate(partes):
+        if i:
+            _accion(page_id, psid, "typing_on")
+            time.sleep(1.5)
+        if not _enviar(page_id, psid, parte):
+            return False
+    return True
+
+
 def _accion(page_id: str, psid: str, tipo: str) -> None:
     token = _token(page_id)
     if token:
@@ -634,6 +653,10 @@ def _programar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
 def _mandar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
     if _boton_llamar(page_id, psid, idioma):
         _metrica(page_id, "tarjetas")
+        # Respaldo: a veces Meta no muestra el botón hasta recargar. El número en texto siempre se ve y se toca.
+        tel = _telefono(page_id, idioma)
+        if tel:
+            _enviar(page_id, psid, f"📞 ({tel[2:5]}) {tel[5:8]}-{tel[8:]}")
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET tarjeta=? WHERE page_id=? AND psid=?", (int(time.time()), page_id, psid))
 
@@ -1169,7 +1192,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                        ult_usuario=excluded.ult_usuario, recordatorios=0, idioma=excluded.idioma""",
                   (page_id, psid, _pausa(res), 1 if aviso else 0,
                    int(time.time()), idioma))
-    ok = _enviar(page_id, psid, res["response"]) if res.get("response") else None
+    ok = _enviar_en_partes(page_id, psid, res["response"]) if res.get("response") else None
     if ok is not None:
         _metrica(page_id, "respuestas" if ok else _fallo(page_id, psid))
     for nombre in res.get("tags") or []:

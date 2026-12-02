@@ -978,7 +978,12 @@ def responder(req: ChatRequest) -> dict:
     approx_zip_note = ""
     needs_handoff   = False
     sin_respuesta = bool(NO_ANSWER_RE.search(normalize_text(text)))
-    pidio_zip_por_falla = bool(last_assistant_msg and has_keyword(last_assistant_msg, ZIP_ASK_MARKERS))
+    # Solo es "ZIP por falla" si la persona dijo antes que nadie le contestó / no hay cobertura. El bot también
+    # pide el ZIP cuando preguntan la dirección; ahí el ZIP es para mandarla a llamar, no para pasarla a un humano.
+    falla_previa = any(NO_ANSWER_RE.search(normalize_text(h["content"]))
+                       for h in [m for m in history_full if m["role"] == "user"][-4:])
+    pidio_zip_por_falla = bool(falla_previa and last_assistant_msg
+                               and has_keyword(last_assistant_msg, ZIP_ASK_MARKERS))
     if extract_zip(text) and pidio_zip_por_falla:
         # Nos dieron el zip después de decir que nadie contesta / no hay cobertura:
         # el equipo sugiere otra opción a mano → la IA se aparta de este chat por 24 h.
