@@ -4,7 +4,10 @@ Alertas Inteligentes — Meta Ads + Ringba → Discord
 Royalspace 2026
 
 Detecta en tiempo real (corre cada hora):
-  - Meta Ads  : CPR alto por ad set, según objetivo de campaña
+  - Meta Ads  : CPR alto por ad set, según objetivo de campaña (con CPR de 3
+                días, presupuesto y horario para decidir si pausar o esperar)
+  - Meta config (desde 2026-12-02): conjuntos sin horario o estacionados en $2,
+                cambios de presupuesto >20% y gasto fuera de horario
   - Ringba    : Connection Rate o Conversion Rate bajo por publisher
 
 Anti-spam: estado persistido en JSON entre runs via GitHub Actions cache.
@@ -31,7 +34,10 @@ import pytz
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common.discord_client import send as discord_send
-from common.meta_client    import get_adset_insights, get_group_ad_account_ids
+from common.meta_client    import (
+    get_adset_insights, get_group_ad_account_ids,
+    get_active_adsets, get_account_timezone,
+)
 from common.ringba_client  import get_publisher_summary, normalize_name
 from common.callgrid_client import (
     get_publisher_summary as get_callgrid_summary,
@@ -104,6 +110,15 @@ RINGBA_ALERT_HOUR_MIN = 6    # No alertar entre 12am y 6am VET
 CALLS_WINDOW_MIN_H = 1.0
 CALLS_WINDOW_MAX_H = 3.0
 ET = pytz.timezone("America/New_York")   # día de reporte de CallGrid
+
+# ── Control de configuración Meta (desde 2026-12-02) ─────────────────────────
+# Reglas acordadas con el equipo: presupuesto diario fijo + horario (day_parting),
+# cambios de presupuesto ≤20% cada 2-3 días, nada de "estacionar" en $2.
+PARKED_BUDGET     = 2.00   # ≤ esto = estacionado
+BUDGET_JUMP_PCT   = 20.0   # cambio mayor a esto reinicia el aprendizaje
+OUTSIDE_LAG_MIN   = 60     # Meta reporta el gasto con atraso: medir 1h después del cierre
+OUTSIDE_MIN_SPEND = 1.00   # gasto fuera de horario que dispara alerta
+MAX_LIST_LINES    = 12     # para no pasar el límite de Discord
 
 # ── Anti-spam ─────────────────────────────────────────────────────────────────
 ALERT_REPEAT_HOURS = 2.0    # Repetir alerta si problema persiste N horas
@@ -322,6 +337,156 @@ def aggregate_by_adset(ads: list[dict]) -> list[dict]:
     return out
 
 
+_DIAS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
+
+
+def _budget(adset: dict) -> float:
+    try:
+        return float(adset.get("daily_budget") or 0) / 100
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _has_schedule(adset: dict) -> bool:
+    return "day_parting" in (adset.get("pacing_type") or []) and bool(adset.get("adset_schedule"))
+
+
+def _schedule_text(adset: dict) -> str:
+    """'L-V 8-19' estilo corto. Meta: days 0=Dom..6=Sáb, minutos desde 00:00."""
+    if not _has_schedule(adset):
+        return "SIN HORARIO (24/7)"
+    parts = []
+    for e in adset["adset_schedule"]:
+        days = sorted(e.get("days") or [])
+        if days and days == list(range(days[0], days[-1] + 1)) and len(days) > 1:
+            d = f"{_DIAS[days[0]]}-{_DIAS[days[-1]]}"
+        else:
+            d = ",".join(_DIAS[x] for x in days)
+        parts.append(f"{d} {e.get('start_minute', 0)//60}-{e.get('end_minute', 0)//60}h")
+    return " / ".join(parts)
+
+
+def _minutes_after_close(adset: dict, now_local: datetime) -> int | None:
+    """
+    None si el conjunto está dentro de su horario ahora (o no tiene horario).
+    Si está fuera: minutos desde el último cierre de hoy (o desde las 00:00 si
+    hoy no le toca entregar), para esperar el atraso de reporte de Meta.
+    """
+    if not _has_schedule(adset):
+        return None
+    day    = (now_local.weekday() + 1) % 7          # Python Lun=0 → Meta Dom=0
+    minute = now_local.hour * 60 + now_local.minute
+    ends_today = []
+    for e in adset["adset_schedule"]:
+        if day not in (e.get("days") or []):
+            continue
+        start, end = e.get("start_minute", 0), e.get("end_minute", 0)
+        if start <= minute < end:
+            return None
+        if end <= minute:
+            ends_today.append(end)
+    if ends_today:
+        return minute - max(ends_today)
+    starts_today = [e.get("start_minute", 0) for e in adset["adset_schedule"]
+                    if day in (e.get("days") or [])]
+    if starts_today:
+        return None                                  # todavía no abrió hoy: nada que medir
+    return minute                                    # hoy no entrega: cuenta desde 00:00
+
+
+def check_meta_config(
+    ad_id: str, mb: dict, hook: str, mention: str,
+    spend_today: dict[str, float], state: dict, now_vet: datetime,
+) -> dict[str, dict]:
+    """
+    Control de configuración de una cuenta (corre en cada pasada de Meta):
+      1. Conjuntos activos sin horario o estacionados en ≤$2 → resumen 1 vez al
+         día (y solo los nuevos si aparecen más tarde).
+      2. Cambios de presupuesto >20% desde la pasada anterior → aviso al momento.
+      3. Gasto fuera de horario (≥$1, medido 1h después del cierre) → 1 vez/día.
+    """
+    mb_name = mb.get("display_name", ad_id)
+    try:
+        adsets = get_active_adsets(META_TOKEN, META_VERSION, ad_id)
+    except Exception as e:
+        print(f"  [Config] ERROR adsets: {e}")
+        return {}
+    try:
+        tz = pytz.timezone(get_account_timezone(META_TOKEN, META_VERSION, ad_id))
+    except Exception:
+        tz = VET
+    now_local = now_vet.astimezone(tz)
+    today     = now_local.strftime("%Y-%m-%d")
+
+    cs = state.setdefault("meta_cfg", {}).setdefault(ad_id, {})
+    if cs.get("day") != today:
+        cs.update({"day": today, "reported": [], "outside": {}})
+    budgets = cs.setdefault("budgets", {})
+
+    sin_horario, estacionados, cambios, fuera = [], [], [], []
+    for a in adsets:
+        sid, name, b = a.get("id", ""), a.get("name", "?")[:34], _budget(a)
+
+        # 1. configuración
+        parked = 0 < b <= PARKED_BUDGET
+        if parked:
+            key = f"parked|{sid}"
+            if key not in cs["reported"]:
+                tag = "" if _has_schedule(a) else " (sin horario)"
+                estacionados.append(f"- {name} ${b:.0f}{tag}")
+                cs["reported"].append(key)
+        elif not _has_schedule(a):
+            nota = " (horario cargado pero NO activo)" if a.get("adset_schedule") else ""
+            key = f"nosched|{sid}"
+            if key not in cs["reported"]:
+                sin_horario.append(f"- {name} ${b:.0f}{nota}")
+                cs["reported"].append(key)
+
+        # 2. cambios de presupuesto
+        prev = budgets.get(sid)
+        if prev and b and abs(b - prev) / prev * 100 > BUDGET_JUMP_PCT:
+            pct = (b - prev) / prev * 100
+            cambios.append(f"- {name} ${prev:.0f}→${b:.0f} ({pct:+.0f}%)")
+        if b:
+            budgets[sid] = b
+
+        # 3. gasto fuera de horario
+        mins = _minutes_after_close(a, now_local)
+        if mins is not None and mins >= OUTSIDE_LAG_MIN:
+            o = cs["outside"].setdefault(sid, {})
+            sp = spend_today.get(sid, 0.0)
+            if "base" not in o:
+                o["base"] = sp
+            elif not o.get("alerted") and sp - o["base"] >= OUTSIDE_MIN_SPEND:
+                fuera.append(f"- {name}: ${sp - o['base']:.2f} fuera de horario ({_schedule_text(a)})")
+                o["alerted"] = True
+
+    def _send(title: str, lines: list[str], accion: str) -> None:
+        if not lines:
+            return
+        extra = len(lines) - MAX_LIST_LINES
+        body  = lines[:MAX_LIST_LINES] + ([f"... y {extra} más"] if extra > 0 else [])
+        msg = mention + "\n".join(["```", title, "", f"MB : {mb_name}", "", *body, "", f"Accion: {accion}", "```"])
+        try:
+            discord_send(hook, msg)
+            print(f"  [Config] Enviado: {title} ({len(lines)})")
+        except Exception as e:
+            print(f"  [Config] ERROR al enviar: {e}")
+
+    revisar = []
+    if sin_horario:
+        revisar += ["Sin horario (gastan 24/7):", *sin_horario]
+    if estacionados:
+        revisar += (["", "Estacionados en $2:"] if revisar else ["Estacionados en $2:"]) + estacionados
+    _send("🕒 META — REVISAR CONFIGURACIÓN", revisar,
+          "Ganadores: presupuesto fijo + 'Tu horario comercial'. Los que no rinden: pausar el anuncio.")
+    _send("📈 META — CAMBIO GRANDE DE PRESUPUESTO", cambios,
+          "Cambios >20% reinician el aprendizaje. Subir ≤20% cada 2-3 días y no bajar en la noche.")
+    _send("🌙 META — GASTO FUERA DE HORARIO", fuera,
+          "Revisar que la programación siga marcada en el conjunto.")
+    return {a.get("id", ""): a for a in adsets}
+
+
 def run_meta_alerts(config: dict, state: dict, now_vet: datetime) -> None:
     """Procesa alertas de Meta Ads para todas las cuentas."""
     hour = now_vet.hour
@@ -350,8 +515,12 @@ def run_meta_alerts(config: dict, state: dict, now_vet: datetime) -> None:
     meta_state = state.setdefault("meta", {})
 
     for ad_id, mb in account_map.items():
+        if mb.get("active", True) is False:
+            continue
         mb_name = mb.get("display_name", ad_id)
         hook    = webhook_for(mb)
+        discord_uid = mb.get("discord_user_id", "")
+        mention     = f"<@{discord_uid}>\n" if discord_uid and hook != WEBHOOK_MOD else ""
 
         print(f"[Meta] {mb_name} ({ad_id})...")
         try:
@@ -361,8 +530,21 @@ def run_meta_alerts(config: dict, state: dict, now_vet: datetime) -> None:
             continue
 
         print(f"  {len(ads)} anuncios encontrados (con gasto > $0)")
+        today_aggs  = aggregate_by_adset(ads)
+        spend_today = {g["adset_id"]: g["spend"] for g in today_aggs}
 
-        for agg in aggregate_by_adset(ads):
+        # Configuración (horario, estacionados, cambios de presupuesto, gasto nocturno)
+        cfg = check_meta_config(ad_id, mb, hook, mention, spend_today, state, now_vet)
+
+        # Últimos 3 días (incluye hoy) para decidir si pausar o esperar
+        last3: dict[str, dict] = {}
+        try:
+            for g in aggregate_by_adset(get_adset_insights(META_TOKEN, META_VERSION, ad_id, "last_3d")):
+                last3[g["adset_id"]] = g
+        except Exception as e:
+            print(f"  [3d] ERROR: {e}")
+
+        for agg in today_aggs:
             spend      = agg["spend"]
             adset_id   = agg["adset_id"]
             adset_name = agg["adset_name"]
@@ -406,15 +588,28 @@ def run_meta_alerts(config: dict, state: dict, now_vet: datetime) -> None:
 
             print(f"    → DECISIÓN: {decision}")
 
-            discord_uid = mb.get("discord_user_id", "")
-            mention     = f"<@{discord_uid}>\n" if discord_uid and hook != WEBHOOK_MOD else ""
-
             if decision in ("ALERT", "REPEAT", "WORSENED"):
                 cpr_line = (
-                    f"CPR     : SIN RESULTADOS  (límite ${threshold:.2f})"
+                    f"CPR hoy : SIN RESULTADOS  (límite ${threshold:.2f})"
                     if no_results else
-                    f"CPR     : ${cpr:.2f}  (límite ${threshold:.2f})"
+                    f"CPR hoy : ${cpr:.2f}  ({results:.0f} result. · límite ${threshold:.2f})"
                 )
+                a3 = last3.get(adset_id) or {}
+                sp3, r3 = a3.get("spend", 0.0), a3.get("results", 0.0)
+                cpr3 = sp3 / r3 if r3 > 0 else 0.0
+                bad3 = sp3 >= MIN_SPEND and (r3 <= 0 and sp3 >= threshold or r3 > 0 and cpr3 > threshold)
+                line3 = (f"CPR 3d  : ${cpr3:.2f}  ({r3:.0f} result. · ${sp3:.2f})" if r3 > 0
+                         else f"CPR 3d  : sin resultados (${sp3:.2f})")
+                ac = cfg.get(adset_id) or {}
+                budget = _budget(ac)
+                conf_line = (f"Config  : ${budget:.0f}/día · {_schedule_text(ac)}" if ac
+                             else "Config  : (no disponible)")
+                if no_results and budget and spend >= budget / 2:
+                    accion = "FRENO: gastó la mitad del presupuesto sin resultados → pausar el anuncio y revisar"
+                elif bad3:
+                    accion = "Lleva 3 días mal → pausar el anuncio y dejarlo pausado"
+                else:
+                    accion = "Los 3 días van bien: no tocar hoy. Si sigue mal 2-3 días, pausar el anuncio"
                 msg = mention + "\n".join([
                     "```",
                     "⚠ META ADS ALERTA",
@@ -424,8 +619,10 @@ def run_meta_alerts(config: dict, state: dict, now_vet: datetime) -> None:
                     f"Anuncio : {ad_name}",
                     cpr_line,
                     f"Gasto   : ${spend:.2f}",
+                    line3,
+                    conf_line,
                     "",
-                    "Accion  : Revisar budget o pausar",
+                    f"Accion  : {accion}",
                     "```",
                 ])
                 try:

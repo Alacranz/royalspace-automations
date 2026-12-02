@@ -162,6 +162,56 @@ def get_adset_insights(
     return results
 
 
+def get_active_adsets(
+    access_token: str,
+    api_version: str,
+    account_id: str,
+) -> list[dict]:
+    """
+    Configuración de los ad sets que están entregando (effective_status ACTIVE):
+    presupuesto, tipo de entrega y horario. Usado por alerts.py para el control
+    de configuración (horario, presupuesto estacionado, cambios grandes).
+
+    daily_budget llega en centavos (string). adset_schedule solo aplica si
+    pacing_type incluye "day_parting".
+    """
+    clean_id = account_id.replace("act_", "")
+    url = f"https://graph.facebook.com/{api_version}/act_{clean_id}/adsets"
+    params = {
+        "fields": "id,name,effective_status,daily_budget,lifetime_budget,"
+                  "pacing_type,adset_schedule,optimization_goal",
+        "effective_status": '["ACTIVE"]',
+        "limit": 200,
+        "access_token": access_token,
+    }
+    out: list[dict] = []
+    while url:
+        resp = requests.get(url, params=params, timeout=30)
+        try:
+            resp.raise_for_status()
+        except requests.HTTPError:
+            raise requests.HTTPError(
+                f"Meta API error {resp.status_code} (adsets) for account {account_id}"
+            ) from None
+        data = resp.json()
+        out.extend(data.get("data") or [])
+        url = (data.get("paging") or {}).get("next")
+        params = {}
+    return out
+
+
+def get_account_timezone(access_token: str, api_version: str, account_id: str) -> str:
+    """Zona horaria de la cuenta publicitaria (la que usa el horario 'ADVERTISER')."""
+    clean_id = account_id.replace("act_", "")
+    resp = requests.get(
+        f"https://graph.facebook.com/{api_version}/act_{clean_id}",
+        params={"fields": "timezone_name", "access_token": access_token},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json().get("timezone_name") or "America/Caracas"
+
+
 def get_group_ad_account_ids(group: dict) -> list[str]:
     """
     Devuelve la lista de ad account ids de un private group.

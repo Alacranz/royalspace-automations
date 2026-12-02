@@ -165,6 +165,15 @@ royalspace-automations/
 - Se autentica con HMAC-SHA256 de `CALLGRID_API_KEY` sobre "oficina-ingesta": no requiere secreto nuevo.
 - rs_profit de la oficina sí descuenta telefonía: `revenue − payout − telco − spend × royalspace_spend_share`.
 
+### Control de configuración Meta (desde 2026-12-02)
+- `profit/alerts.py` (modo meta, :20) además del CPR revisa la config de cada ad set activo vía Graph API
+  (`get_active_adsets`): sin horario (`pacing_type` sin `day_parting`), estacionados en ≤$2, cambios de
+  presupuesto >20% entre pasadas y gasto ≥$1 fuera de horario (medido 1h después del cierre, zona de la cuenta).
+- La alerta de CPR ahora trae CPR de 3 días + presupuesto/horario y la acción según las reglas del equipo
+  (no tocar en el día; pausar el anuncio si va mal 2-3 días; freno si gastó la mitad del diario sin resultados).
+- Usa la API directa con `META_ACCESS_TOKEN`, NO el conector MCP de Meta (ese es solo para chats con Claude).
+- Estado en `alerts_state/state.json` → `meta_cfg`.
+
 ### ZIPs en español (desde 2026-11-12)
 - `profit/zip_spanish.py` + `zip_spanish.yml` (a mano o diario 11:17 UTC): lee la pestaña `Spanish` del sheet de ZIPs
   (`ZIP_SPREADSHEET_ID`), donde Edwar pega los ZIPs con cobertura en español, y la
