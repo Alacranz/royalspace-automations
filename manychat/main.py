@@ -984,7 +984,17 @@ def responder(req: ChatRequest) -> dict:
                        for h in [m for m in history_full if m["role"] == "user"][-4:])
     pidio_zip_por_falla = bool(falla_previa and last_assistant_msg
                                and has_keyword(last_assistant_msg, ZIP_ASK_MARKERS))
-    if extract_zip(text) and pidio_zip_por_falla:
+    sid = req.subscriber_id or ""
+    solo_ia = sid.startswith("fb:") and sid.split(":")[1] in messenger_direct.PAGINAS_SOLO_IA
+    if extract_zip(text) and pidio_zip_por_falla and solo_ia:
+        # Página sin humanos: no hay quién sugiera otro ZIP → la IA anima a volver a llamar, sin pausarse.
+        approx_zip_note = (
+            "NO ANSWER FOLLOW-UP: The user gave their zip after saying nobody answered or there was no coverage. "
+            "Thank them, tell them we do have dental clinics in their area and the line may have been busy, and ask "
+            "them to call again now or in a few minutes during business hours, typing that same zip when asked. "
+            "Do NOT say you will check or get back to them."
+        )
+    elif extract_zip(text) and pidio_zip_por_falla:
         # Nos dieron el zip después de decir que nadie contesta / no hay cobertura:
         # el equipo sugiere otra opción a mano → la IA se aparta de este chat por 24 h.
         needs_handoff = True

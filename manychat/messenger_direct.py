@@ -547,6 +547,8 @@ def _eco(page_id: str, ev: dict, msg: dict) -> None:
 
 
 def _otra_app_reciente(page_id: str, psid: str) -> bool:
+    if page_id in PAGINAS_SOLO_IA:
+        return False
     with _cfg["get_conn"]() as c:
         f = c.execute("SELECT otra_app FROM fb_estado WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
     return bool(f and f[0] and time.time() - f[0] < 24 * 3600)
@@ -796,6 +798,9 @@ PAGINAS = {
     "100806385416210": "Dentista Latino",
 }
 ETIQUETAS_MANUALES = ("Sugerir zip", "Pide humano", "Fuera de horario")
+# Páginas sin nadie del equipo atendiendo: la IA responde todo, nunca pasa el chat a un humano ni se aparta por
+# mensajes de otra app. Dental Smile Clinic era de Douglas (salió en dic-2026).
+PAGINAS_SOLO_IA = {"198222373382362"}
 OFFSET_CCS = 4 * 3600  # Caracas = UTC-4, sin horario de verano
 
 
