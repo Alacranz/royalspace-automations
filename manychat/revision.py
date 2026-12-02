@@ -183,11 +183,22 @@ def _leer_con_ia(muestra: list) -> dict:
     try:
         import anthropic
         cli = anthropic.Anthropic(api_key=clave)
-        r = cli.messages.create(model="claude-haiku-4-5-20251001", max_tokens=2500, system=_PROMPT,
-                                messages=[{"role": "user", "content": texto[:120_000]}])
-        crudo = r.content[0].text.strip()
-        crudo = crudo[crudo.find("{"): crudo.rfind("}") + 1]
-        return json.loads(crudo)
+        mensajes = [{"role": "user", "content": texto[:120_000]}]
+        for intento in range(2):
+            r = cli.messages.create(model="claude-haiku-4-5-20251001", max_tokens=6000, system=_PROMPT,
+                                    messages=mensajes)
+            crudo = r.content[0].text.strip()
+            json_txt = crudo[crudo.find("{"): crudo.rfind("}") + 1]
+            try:
+                return json.loads(json_txt)
+            except json.JSONDecodeError:
+                if intento:
+                    raise
+                # La respuesta se cortó o trae comillas sin escapar: se le pide de nuevo, más corta y válida.
+                mensajes = mensajes + [
+                    {"role": "assistant", "content": crudo},
+                    {"role": "user", "content": "Ese JSON no es válido o quedó cortado. Devuélvelo de nuevo "
+                     "completo y válido, con máximo 6 hallazgos y ejemplos de una línea. Solo el JSON."}]
     except Exception as e:
         return {"error": f"lectura con IA falló ({type(e).__name__})"}
 
