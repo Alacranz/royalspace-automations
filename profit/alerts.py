@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common.discord_client import send as discord_send
 from common.meta_client    import (
     get_adset_insights, get_group_ad_account_ids,
-    get_active_adsets, get_account_timezone,
+    get_active_adsets, get_account_info,
 )
 from common.ringba_client  import get_publisher_summary, normalize_name
 from common.callgrid_client import (
@@ -407,12 +407,22 @@ def check_meta_config(
     """
     mb_name = mb.get("display_name", ad_id)
     try:
+        info = get_account_info(META_TOKEN, META_VERSION, ad_id)
+    except Exception as e:
+        print(f"  [Config] ERROR cuenta: {e}")
+        info = {}
+    if info.get("account_status") not in (None, 1):
+        # Cuenta deshabilitada / sin pagar: Meta no entrega nada aunque los
+        # conjuntos digan ACTIVE → no avisar configuración.
+        print(f"  [Config] Cuenta no activa (account_status={info.get('account_status')}), se omite")
+        return {}
+    try:
         adsets = get_active_adsets(META_TOKEN, META_VERSION, ad_id)
     except Exception as e:
         print(f"  [Config] ERROR adsets: {e}")
         return {}
     try:
-        tz = pytz.timezone(get_account_timezone(META_TOKEN, META_VERSION, ad_id))
+        tz = pytz.timezone(info.get("timezone_name") or "America/Caracas")
     except Exception:
         tz = VET
     now_local = now_vet.astimezone(tz)

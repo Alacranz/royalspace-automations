@@ -200,16 +200,19 @@ def get_active_adsets(
     return out
 
 
-def get_account_timezone(access_token: str, api_version: str, account_id: str) -> str:
-    """Zona horaria de la cuenta publicitaria (la que usa el horario 'ADVERTISER')."""
+def get_account_info(access_token: str, api_version: str, account_id: str) -> dict:
+    """
+    timezone_name (la que usa el horario 'ADVERTISER') y account_status
+    (1 = activa; 2 = deshabilitada, 3 = sin pagar, etc.).
+    """
     clean_id = account_id.replace("act_", "")
     resp = requests.get(
         f"https://graph.facebook.com/{api_version}/act_{clean_id}",
-        params={"fields": "timezone_name", "access_token": access_token},
+        params={"fields": "timezone_name,account_status", "access_token": access_token},
         timeout=30,
     )
     resp.raise_for_status()
-    return resp.json().get("timezone_name") or "America/Caracas"
+    return resp.json()
 
 
 def get_group_ad_account_ids(group: dict) -> list[str]:
