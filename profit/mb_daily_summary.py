@@ -124,6 +124,10 @@ def main() -> None:
 
         payout       = rd.get("payout", 0.0)
         spend        = spend_map.get(ad_id, 0.0)
+        # MB inactivo (ya no trabaja con nosotros): fuera del reporte, salvo que su cuenta todavía gaste o
+        # le entren llamadas pagadas — eso hay que verlo.
+        if mb.get("active", True) is False and spend <= 0 and rd.get("payout", 0.0) <= 0:
+            continue
         mb_share_pct = float(mb.get("media_buyer_spend_share", 0.5))
         mb_share_amt = spend * mb_share_pct
         profit       = payout - mb_share_amt
