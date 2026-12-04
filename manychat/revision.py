@@ -155,6 +155,12 @@ _PROMPT = """Eres el revisor de calidad de un chat de Facebook Messenger que ati
 angloparlantes en EE.UU. que buscan dentista. El objetivo del chat es UNO solo: que la persona LLAME por teléfono
 (nunca se agenda por chat, nunca se piden datos personales, nunca se revela que es un bot).
 
+PROHIBIDO (regla del negocio, no negociable): NUNCA sugieras que nosotros llamemos al paciente — nada de
+"callback", "devolver la llamada", "pedir su número para llamarlo", "que un agente lo contacte" ni llamadas
+salientes de ningún tipo. Está prohibido llamar a pacientes o clientes: siempre es el paciente quien llama.
+Toda solución o idea debe buscar que la persona marque ella misma (mensajes más claros, botón y número visibles,
+recordar el código postal, manejar objeciones, invitarla a volver a intentar si no le contestaron).
+
 Flujo real de la llamada: (1) idioma: presionar 1 para español; (2) marcar el código postal de 5 dígitos
 — si no lo marcan, la llamada se pierde; (3) algunas clínicas preguntan por Medicaid: deben responder "No" o 2.
 
@@ -171,6 +177,21 @@ inventados; mención de ser bot; pacientes que dicen que llamaron y nadie contes
 menú telefónico; personas fuera de EE.UU.; objeciones (precio, Medicaid, desconfianza, "es estafa") que el bot
 no manejó bien; conversaciones donde la persona quería llamar y algo lo impidió. Máximo 8 hallazgos, ordenados
 por impacto en la cantidad de llamadas. Escribe en español."""
+
+
+_SALIENTE_RE = re.compile(r"call ?back|devolver (la )?llamada|(le|lo|la|los) llam(amos|aremos|emos|e|en)\b|llamarl[oae]s?\b|"
+                          r"contactarl[oae]|agente (lo|la|le) (contacte|llame)|llamada saliente|outbound", re.I)
+
+
+def _sin_llamadas_salientes(d: dict) -> dict:
+    """Red de seguridad: está prohibido llamar a pacientes; se descarta cualquier sugerencia que lo proponga."""
+    if not isinstance(d, dict):
+        return d
+    d["hallazgos"] = [h for h in d.get("hallazgos") or []
+                      if not _SALIENTE_RE.search(str(h.get("solucion", "")))]
+    d["ideas_para_mas_llamadas"] = [i for i in d.get("ideas_para_mas_llamadas") or []
+                                    if not _SALIENTE_RE.search(str(i))]
+    return d
 
 
 def _leer_con_ia(muestra: list) -> dict:
@@ -190,7 +211,7 @@ def _leer_con_ia(muestra: list) -> dict:
             crudo = r.content[0].text.strip()
             json_txt = crudo[crudo.find("{"): crudo.rfind("}") + 1]
             try:
-                return json.loads(json_txt)
+                return _sin_llamadas_salientes(json.loads(json_txt))
             except json.JSONDecodeError:
                 if intento:
                     raise
