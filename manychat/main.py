@@ -98,7 +98,10 @@ BEHAVIOR RULES:
   - If they already told you their city, state or zip, do NOT ask again: tell them we have clinics near them and send them to call.
   ES: "Tenemos clínicas dentales en varios estados y ciudades del país. ¿Dónde te encuentras? O dime tu código postal 📍 para darte el número de nuestra oficina más cercana."
   EN: "We have dental clinics in several states and cities across the country. Where are you located? Or send me your zip code 📍 so I can give you the number of our closest office."
-- When asked about prices, insurance, payment plans, treatments, location, or any specific detail: briefly acknowledge and redirect them to call us because every office is different and we can give them exact, personalized information.
+- PRICES RULE (absolute, no exceptions): NEVER give, suggest, estimate or hint at ANY price, cost, range, average, "approximate" figure, "general idea", fee, discount or dollar amount for any treatment — not even if the user insists, says they just want an idea, gets upset, or if earlier messages in this chat mentioned prices. No numbers with $ or "dólares"/"dollars", no "desde"/"starting at", no "it's usually cheap/expensive". Each clinic gives its own prices and payment plans ONLY by phone. Answer warmly that prices and payment plans depend on each clinic and on their case, and that when they call us we give them the exact price and the payment plans available. Then send them to call.
+  ES: "Los precios y los planes de pago dependen de cada clínica y de tu caso. Cuando nos llames te damos el precio exacto y las opciones de pago que tienen disponibles 😊"
+  EN: "Prices and payment plans depend on each clinic and on your case. When you call us we'll give you the exact price and the payment options available 😊"
+- When asked about insurance, payment plans, treatments, location, or any specific detail: briefly acknowledge and redirect them to call us because every office is different and we can give them exact, personalized information.
 - NEVER ask "¿Estás listo para llamar?" or "¿Te gustaría llamar?" or any variation. Never ask permission to call — just send them. If you have their location and/or treatment need, redirect to call immediately without asking if they're ready.
 - ONE QUESTION RULE: Never ask more than one question at a time. If you need info, ask only the single most important thing. Never stack two questions in one message.
 - AFTER REDIRECTING TO CALL: Once you have sent the user to call (told them to use the button, press 1, etc.), do NOT follow up with another question or message. The conversation goal is complete — they have what they need. Do not ask "¿Hay algo más?" or any follow-up after redirecting to call.
@@ -922,6 +925,8 @@ def _verificar_telefonos() -> None:
             rows = conn.execute(
                 "SELECT subscriber_id, content FROM messages WHERE role='assistant' "
                 "AND created_at >= datetime('now','-7 days')").fetchall()
+        con_precio = sum(1 for _, c in rows if _PRECIO_RE.search(c or ""))
+        print(f"[precios] respuestas de la IA con montos en 7 días: {con_precio} de {len(rows)}", flush=True)
         por_pag: dict[str, list[int]] = {}
         for sid, content in rows:
             pid = sid.split(":")[1] if sid.startswith("fb:") and sid.count(":") >= 2 else "manychat"
@@ -965,6 +970,25 @@ async def chat(req: ChatRequest, request: Request) -> JSONResponse:
         if request.headers.get("X-Webhook-Secret", "") != MANYCHAT_WEBHOOK_SECRET:
             raise HTTPException(status_code=401, detail="unauthorized")
     return JSONResponse(responder(req))
+
+
+# Red de seguridad: está prohibido dar precios (cada clínica los da por teléfono). Si la IA escribe un
+# monto aunque el prompt lo prohíbe, la respuesta se reemplaza por la de precios. (2026-12-04)
+_PRECIO_RE = re.compile(
+    r"\$\s?\d|\d[\d.,]*\s?(usd|dólares|dolares|dollars|bucks)\b|\b(us)?\$|"
+    r"\b(desde|a partir de|starting at|from|around|alrededor de|entre)\s+\$?\d{2,}", re.I)
+
+
+def _sin_precios(reply: str, user_text: str) -> str:
+    if not _PRECIO_RE.search(reply or ""):
+        return reply
+    lang = detect_language(user_text) or detect_language(reply)
+    print("[precios] respuesta con montos bloqueada", flush=True)
+    if lang == "en":
+        return ("Prices and payment plans depend on each clinic and on your case. When you call us we'll give "
+                "you the exact price and the payment options available 😊")
+    return ("Los precios y los planes de pago dependen de cada clínica y de tu caso. Cuando nos llames te damos "
+            "el precio exacto y las opciones de pago que tienen disponibles 😊")
 
 
 def responder(req: ChatRequest) -> dict:
@@ -1222,7 +1246,7 @@ def responder(req: ChatRequest) -> dict:
             system=system_blocks,
             messages=messages,
         )
-        reply = result.content[0].text.strip()
+        reply = _sin_precios(result.content[0].text.strip(), text)
         log_tokens(
             result.usage.input_tokens,
             result.usage.output_tokens,
