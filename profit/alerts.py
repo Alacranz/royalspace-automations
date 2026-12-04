@@ -348,7 +348,10 @@ def _budget(adset: dict) -> float:
 
 
 def _has_schedule(adset: dict) -> bool:
-    return "day_parting" in (adset.get("pacing_type") or []) and bool(adset.get("adset_schedule"))
+    # Verificado 2026-12-03: al cambiar el presupuesto, Meta pasa pacing_type a
+    # "standard" pero el horario guardado SIGUE funcionando (13 conjuntos así
+    # gastaron $0 después de las 7 PM). Lo que cuenta es adset_schedule.
+    return bool(adset.get("adset_schedule"))
 
 
 def _schedule_text(adset: dict) -> str:
@@ -446,7 +449,7 @@ def check_meta_config(
                 estacionados.append(f"- {name} ${b:.0f}{tag}")
                 cs["reported"].append(key)
         elif not _has_schedule(a):
-            nota = " (horario cargado pero NO activo)" if a.get("adset_schedule") else ""
+            nota = ""
             key = f"nosched|{sid}"
             if key not in cs["reported"]:
                 sin_horario.append(f"- {name} ${b:.0f}{nota}")

@@ -167,7 +167,7 @@ royalspace-automations/
 
 ### Control de configuración Meta (desde 2026-12-02)
 - `profit/alerts.py` (modo meta, :20) además del CPR revisa la config de cada ad set activo vía Graph API
-  (`get_active_adsets`): sin horario (`pacing_type` sin `day_parting`), estacionados en ≤$2, cambios de
+  (`get_active_adsets`): sin horario (`adset_schedule` vacío; ojo: al cambiar presupuesto Meta pone `pacing_type=standard` pero el horario sigue funcionando — verificado 2026-12-03), estacionados en ≤$2, cambios de
   presupuesto >20% entre pasadas y gasto ≥$1 fuera de horario (medido 1h después del cierre, zona de la cuenta).
 - La alerta de CPR ahora trae CPR de 3 días + presupuesto/horario y la acción según las reglas del equipo
   (no tocar en el día; pausar el anuncio si va mal 2-3 días; freno si gastó la mitad del diario sin resultados).
