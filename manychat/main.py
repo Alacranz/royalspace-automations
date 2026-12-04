@@ -925,6 +925,15 @@ def _verificar_telefonos() -> None:
             rows = conn.execute(
                 "SELECT subscriber_id, content FROM messages WHERE role='assistant' "
                 "AND created_at >= datetime('now','-7 days')").fetchall()
+        with get_conn() as conn:
+            hits = conn.execute(
+                "SELECT created_at, subscriber_id, content FROM messages WHERE role='assistant' "
+                "AND created_at >= datetime('now','-4 days') ORDER BY created_at").fetchall()
+        for ts, sid, c in hits:
+            if _CONTACTO_RE.search(c or ""):
+                pid = sid.split(":")[1] if sid.startswith("fb:") and sid.count(":") >= 2 else "manychat"
+                print(f"[contacto] {ts} UTC · {messenger_direct.PAGINAS.get(pid, pid)} · {(c or '')[:90]!r}",
+                      flush=True)
         con_precio = sum(1 for _, c in rows if _PRECIO_RE.search(c or ""))
         print(f"[precios] respuestas de la IA con montos en 7 días: {con_precio} de {len(rows)}", flush=True)
         por_pag: dict[str, list[int]] = {}
@@ -977,6 +986,29 @@ async def chat(req: ChatRequest, request: Request) -> JSONResponse:
 _PRECIO_RE = re.compile(
     r"\$\s?\d|\d[\d.,]*\s?(usd|dólares|dolares|dollars|bucks)\b|\b(us)?\$|"
     r"\b(desde|a partir de|starting at|from|around|alrededor de|entre)\s+\$?\d{2,}", re.I)
+
+
+# Red de seguridad: prohibido pedir el teléfono del paciente o prometer que lo llamaremos/contactaremos
+# (no hacemos llamadas salientes; siempre llama el paciente). (2026-12-04)
+_CONTACTO_RE = re.compile(
+    r"(tu|su) (n[uú]mero( de tel[eé]fono)?|tel[eé]fono|celular|whatsapp)\b.{0,40}\?|"
+    r"(d[aá]me|p[aá]same|env[ií]ame|comp[aá]rteme|dejame|déjame) (tu|su) (n[uú]mero|tel[eé]fono|celular)|"
+    r"te (contacte|contactemos|contactaremos|contactar[aá]|llamaremos|llamamos|llame|llamar[aá])\b|"
+    r"(contactarte|llamarte)\b|"
+    r"your (phone|cell|number)\b|(we|someone|our team)( will|'ll)? (call|contact|reach) you|call you back",
+    re.I)
+
+
+def _sin_contacto_saliente(reply: str, user_text: str) -> str:
+    if not _CONTACTO_RE.search(reply or ""):
+        return reply
+    lang = detect_language(user_text) or detect_language(reply)
+    print("[contacto] respuesta que pedía teléfono / prometía llamar bloqueada", flush=True)
+    if lang == "en":
+        return ("I'm really sorry you couldn't get through. Please try calling again with the button and enter "
+                "your full 5-digit zip code when asked 📍")
+    return ("Lamento mucho que no hayas podido comunicarte. Intenta llamar de nuevo con el botón: presiona 1 "
+            "para español y marca tu código postal completo de 5 dígitos 📍")
 
 
 def _sin_precios(reply: str, user_text: str) -> str:
@@ -1246,7 +1278,7 @@ def responder(req: ChatRequest) -> dict:
             system=system_blocks,
             messages=messages,
         )
-        reply = _sin_precios(result.content[0].text.strip(), text)
+        reply = _sin_contacto_saliente(_sin_precios(result.content[0].text.strip(), text), text)
         log_tokens(
             result.usage.input_tokens,
             result.usage.output_tokens,
