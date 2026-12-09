@@ -516,6 +516,9 @@ async def recibir(request: Request, tareas: BackgroundTasks):
             if pb.get("title") and not msg:
                 # Botón de opción tocado (postback): Messenger lo muestra como mensaje de la persona; lo tratamos igual.
                 msg = {"text": pb["title"], "mid": pb.get("mid") or f"pb:{page_id}:{ev.get('timestamp')}"}
+                if str(pb.get("payload", "")).startswith("RS_OPC_"):
+                    _metrica(page_id, "botones_tocados")
+                    print(f"[messenger] BOTÓN tocado en página {page_id}: «{pb['title'][:20]}»", flush=True)
             if msg.get("is_echo"):
                 _eco(page_id, ev, msg)
                 continue
@@ -866,7 +869,9 @@ def resumen(dia: str | None = None) -> dict:
                              "chat": hashlib.sha256(psid.encode()).hexdigest()[:8],
                              "hora_caracas": time.strftime("%Y-%m-%d %H:%M", time.gmtime(ts - OFFSET_CCS))})
     claves = ("chats", "es", "en", "respuestas", "tarjetas", "recordatorios", "comentarios",
-              "errores_envio", "errores_comentario", "no_disponible", "dejado_a_otra_app")
+              "errores_envio", "errores_comentario", "no_disponible", "dejado_a_otra_app",
+              "preguntas", "botones_tocados", "reintentos", "sin_interes", "solo_manana", "error_pregunta",
+              "error_boton")
     tot = {k: sum(p.get(k, 0) for p in pags.values()) for k in claves}
     tot["etiquetas"] = {}
     for p in pags.values():
@@ -987,6 +992,7 @@ def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool
         return False
     if r.status_code != 200:
         print(f"[messenger] error pregunta ({r.status_code}): {r.text[:200]}", flush=True)
+        _metrica(page_id, "error_pregunta")
     return r.status_code == 200
 
 
@@ -1438,6 +1444,8 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                        ult_usuario=excluded.ult_usuario, recordatorios=0, idioma=excluded.idioma, reintento=0""",
                   (page_id, psid, _pausa(res), 1 if aviso else 0,
                    int(time.time()), idioma))
+        if res.get("sin_interes") or res.get("solo_manana"):
+            _metrica(page_id, "sin_interes" if res.get("sin_interes") else "solo_manana")
         if res.get("sin_interes"):  # "Ya encontré", "No, gracias": no se le manda nada más
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
                       (N_RECORDATORIOS, page_id, psid))
