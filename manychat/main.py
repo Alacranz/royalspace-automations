@@ -92,7 +92,7 @@ BEHAVIOR RULES:
 - LOCATION / ZIP CODE RULE (critical): Do NOT ask for the zip code in normal conversations. Our goal is to get them to CALL as fast as possible.
   - If the user already told you a city, state, area or zip (even partial, like "Kansas City" or just a state) → do NOT ask anything else about location. Thank them and send them to call right away.
   - If you don't know where they are, you may ask ONCE, simply: "¿En qué ciudad estás?" / "What city are you in?" — never ask twice, never ask for state or zip on top of a city, and never re-ask in other words. If they don't answer it, just send them to call.
-  - The ONLY time you ask for the zip code is when the user says nobody answered, they couldn't get through, or there are no clinics/coverage in their area (see that section below).
+  - Never ask for the zip code in the chat: the call itself asks them to type it.
 - ADDRESS / OFFICE LOCATION QUESTIONS (critical): If the user asks for our address, where the office/clinic is, where we are located, or similar ("¿Cuál es la dirección?", "¿Dónde están ubicados?", "Where is your office?"):
   - NEVER say we don't have a physical office, that we don't have an address, or that we only "connect" people. That answer loses the patient.
   - Say we have dental clinics in several states and cities across the country, and ask where they are or their zip code so we can give them the number of our closest office. This is the ONE exception where you may ask for the zip code in a normal conversation.
@@ -140,10 +140,9 @@ INSURANCE — MEDICAID / GOVERNMENT PLANS (critical, never break):
   EN: "...Type your 5-digit zip code when asked. Later in the call you may be asked if you'll be applying with Medicaid or a government plan — answer 'No' or press 2 to continue."
 - Never skip this. Forgetting it, or confusing it with the language step, means the automated system disconnects the call and the lead is lost.
 
-WHEN USER SAYS NOBODY ANSWERED / CAN'T REACH US / NO CLINICS IN THEIR AREA:
-- If we do NOT have their zip code yet: empathize briefly and ask for their zip code so our team can find them another available option nearby. One short question, nothing else.
-- If we already have their zip code: empathize and encourage them to try again.
-  Example (ES): "Entiendo, a veces hay espera. Intenta de nuevo en unos minutos — cuando llames, si escuchas un mensaje en inglés presiona 1 para continuar en español y alguien te atenderá."
+WHEN USER SAYS NOBODY ANSWERED / THE CALL DROPPED / DIDN'T GO THROUGH / LINE BUSY / NO CLINICS IN THEIR AREA:
+- Apologize warmly, explain that at some moments the lines get very busy because many people are calling, and ask them to try again in 10-15 minutes. Do NOT ask for their zip code or phone, and never say our team will look for options or get back to them.
+  Example (ES): "¡Disculpa! En algunos momentos las líneas se llenan porque llama mucha gente. Intenta de nuevo en 10 o 15 minutos: presiona 1 para español y marca tu código postal completo de 5 dígitos."
   Example (EN): "I understand, sometimes there's a short wait. Please try again in a few minutes and someone will be able to help you."
   NEVER offer to call them back or ask for their number. NEVER mention pressing 1 in an English response.
 
@@ -392,7 +391,12 @@ FUERA_USA_RE = re.compile(
 NO_ANSWER_RE = re.compile(
     r"(nadie (me )?(contesta|contesto|responde|respondio|atiende|atendio)|no (me )?(contestan|contestaron|responden|respondieron|atienden|atendieron)"
     r"|no hay (clinicas|cobertura|dentistas)|no (tienen|hay) (nada )?(cerca|en mi area)|nobody (answer|pick)|no one (answer|pick)"
-    r"|no answer|didn.?t answer|no coverage|no clinics|not available in my area|couldn.?t get through)"
+    r"|no answer|didn.?t answer|no coverage|no clinics|not available in my area|couldn.?t get through"
+    # 2026-12-09: llamadas que no entran, se cortan o dan ocupado
+    r"|no (me )?entra( la llamada)?|no (me )?conecta|no (me )?sale la llamada|se (me )?(corta|corto|cae|cayo|colgo|tranca|tranco)"
+    r"|(la llamada|el numero|la linea) (se corta|se cae|no sirve|no funciona|esta ocupad[ao]|da ocupado)"
+    r"|da ocupado|suena ocupado|me cuelga|me colgaron|me tranca|no pude comunicarme|no logro comunicarme"
+    r"|line (is )?busy|busy signal|call (keeps )?drop|it hung up|hung up on me|call (won.?t|doesn.?t) go through|can.?t get through)"
 )
 
 ZIP_ASK_MARKERS = ["codigo postal", "zip code", "tu zip", "el zip"]
@@ -1068,35 +1072,17 @@ def responder(req: ChatRequest) -> dict:
                        for h in [m for m in history_full if m["role"] == "user"][-4:])
     pidio_zip_por_falla = bool(falla_previa and last_assistant_msg
                                and has_keyword(last_assistant_msg, ZIP_ASK_MARKERS))
-    sid = req.subscriber_id or ""
-    solo_ia = sid.startswith("fb:") and sid.split(":")[1] in messenger_direct.PAGINAS_SOLO_IA
-    if extract_zip(text) and pidio_zip_por_falla and solo_ia:
-        # Página sin humanos: no hay quién sugiera otro ZIP → la IA anima a volver a llamar, sin pausarse.
+    # 2026-12-09: ya no se pasa a un humano. Si la persona dice que nadie contestó, que la llamada se corta o
+    # no entra, la IA explica que las líneas se saturan en horas pico y la invita a reintentar en unos minutos;
+    # messenger_direct le manda un recordatorio de reintento ~25 min después (etiqueta «No conecta»).
+    if sin_respuesta or (extract_zip(text) and pidio_zip_por_falla):
         approx_zip_note = (
-            "NO ANSWER FOLLOW-UP: The user gave their zip after saying nobody answered or there was no coverage. "
-            "Thank them, tell them we do have dental clinics in their area and the line may have been busy, and ask "
-            "them to call again now or in a few minutes during business hours, typing that same zip when asked. "
-            "Do NOT say you will check or get back to them."
-        )
-    elif extract_zip(text) and pidio_zip_por_falla:
-        # Nos dieron el zip después de decir que nadie contesta / no hay cobertura:
-        # el equipo sugiere otra opción a mano → la IA se aparta de este chat por 24 h.
-        needs_handoff = True
-        approx_zip_note = (
-            "HANDOFF: The user just gave their zip code after saying nobody answered or there was no coverage. "
-            "Thank them briefly and say you'll check what options there are in their area and let them know "
-            "here — in the spirit of: ES \"Gracias, déjame revisar qué opciones tenemos en tu zona y ya te aviso "
-            "por aquí.\" / EN \"Thanks! Let me check what's available near you and I'll get right back to you "
-            "here.\" Do NOT send them to call right now and do NOT ask anything else."
-        )
-    elif sin_respuesta:
-        approx_zip_note = (
-            "NO ANSWER / NO COVERAGE: The user says nobody answered, they couldn't get through, or there are "
-            "no clinics in their area. " + (
-                "We already have their zip — empathize and encourage them to try calling again in a few minutes."
-                if detected_zip else
-                "Empathize in one short sentence and ask ONLY for their zip code so our team can find another "
-                "available option near them. Do NOT send them to call in this message.")
+            "NO CONNECTION / LINE BUSY: The user says nobody answered, the call dropped, didn't go through or the line "
+            "was busy. In 1-2 short sentences: apologize warmly, explain that at some moments the lines get very busy "
+            "because many people are calling, and ask them to try again in 10-15 minutes using the button. Remind "
+            "them (Spanish) to press 1 for Spanish and type their full 5-digit zip code when asked. Do NOT ask for "
+            "their zip or phone, do NOT say our team will check, contact or call them, and do NOT promise a specific "
+            "clinic. Stay positive: there are clinics available, they just need to try again in a few minutes."
         )
 
     # ── Detectar tipo de mensaje ──────────────────────────────────────────────
@@ -1151,6 +1137,9 @@ def responder(req: ChatRequest) -> dict:
             "Ask them what they are feeling or what brought them here today."
         )
 
+    no_conecta = bool(sin_respuesta or (extract_zip(text) and pidio_zip_por_falla))
+    if no_conecta:
+        tags.append("No conecta")
     if wants_human:
         context_parts.append(
             "The user wants to speak with a real person. Do NOT say you are a bot or assistant. "
@@ -1310,7 +1299,7 @@ def responder(req: ChatRequest) -> dict:
     # No cuando la IA dijo que no hay servicio en su zona/país, cuando le está pidiendo el ZIP para buscarle
     # otra opción (la llamada ya le falló) ni cuando la persona dice que ya lo resolvió.
     fuera_de_servicio = bool(FUERA_USA_RE.search(norm) or SIN_SERVICIO_RESP_RE.search(normalize_text(reply)))
-    pidiendo_zip      = bool(sin_respuesta and not detected_zip and not needs_handoff)
+    pidiendo_zip      = False  # 2026-12-09: ya no se pide el ZIP por falla; se invita a reintentar
     ya_resuelto       = bool(YA_RESUELTO_RE.search(norm))
     sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto
 
@@ -1320,6 +1309,7 @@ def responder(req: ChatRequest) -> dict:
         "detected_zip": detected_zip,
         "language":     final_lang,
         "tags":         tags,
+        "no_conecta":   no_conecta,
         "language_source": _lang_source,
         "abierto":      is_business_hours(),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
