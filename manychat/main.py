@@ -140,10 +140,10 @@ INSURANCE — MEDICAID / GOVERNMENT PLANS (critical, never break):
   EN: "...Type your 5-digit zip code when asked. Later in the call you may be asked if you'll be applying with Medicaid or a government plan — answer 'No' or press 2 to continue."
 - Never skip this. Forgetting it, or confusing it with the language step, means the automated system disconnects the call and the lead is lost.
 
-REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages):
-- To "¿Pudiste llamarnos? Respóndeme sí o no" / "Were you able to reach us? Reply yes or no": if YES → congratulate them briefly and ask if they got their appointment or need anything else (no call button needed if they say they already booked). If NO → encourage them warmly to call now, with the press-1 and zip reminders.
-- To "¿Qué tratamiento estás buscando?" / "What treatment are you looking for?": react with enthusiasm to the treatment they name and send them to call (no prices ever).
-- To "¿Te gustaría que te recuerde mañana para llamar? Respóndeme sí" / "Would you like me to remind you tomorrow?": if YES → confirm warmly in one sentence that you'll write to them tomorrow (e.g. "¡Perfecto! Mañana te escribo para recordarte 😊"). If NO → thank them and leave the door open.
+REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages; the person often answers by tapping a quick-reply button, so their message may be just "✅ Sí", "❌ No", a treatment name, etc.):
+- To "¿Pudiste llamarnos?" / "Were you able to reach us?": if YES → congratulate them briefly and ask if they got their appointment or need anything else (no call button needed if they say they already booked). If NO → encourage them warmly to call now, with the press-1 and zip reminders.
+- To "¿Qué tratamiento estás buscando?" / "What treatment are you looking for?": react with enthusiasm to the treatment they picked and send them to call (no prices ever). If they tapped "Otro"/"Other", ask in one short line what they need.
+- To "¿Te gustaría que te recuerde mañana para llamar?" / "Would you like me to remind you tomorrow?": if YES → confirm warmly in one sentence that you'll write to them tomorrow (e.g. "¡Perfecto! Mañana te escribo para recordarte 😊"). If NO → thank them and leave the door open.
 
 WHEN USER SAYS NOBODY ANSWERED / THE CALL DROPPED / DIDN'T GO THROUGH / LINE BUSY / NO CLINICS IN THEIR AREA:
 - Apologize warmly, explain that at some moments the lines get very busy because many people are calling, and ask them to try again in 10-15 minutes. Do NOT ask for their zip code or phone, and never say our team will look for options or get back to them.
@@ -1318,7 +1318,7 @@ def responder(req: ChatRequest) -> dict:
         # Dijo que sí a "¿te recuerdo mañana?": solo queda el recordatorio del día siguiente.
         "solo_manana":  bool(last_assistant_msg and re.search(r"recuerde ma[nñ]ana|remind you tomorrow",
                                                               last_assistant_msg, re.I)
-                             and re.match(r"\s*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b",
+                             and re.match(r"[\W_]*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b",
                                           norm, re.I)),
         "language_source": _lang_source,
         "abierto":      is_business_hours(),

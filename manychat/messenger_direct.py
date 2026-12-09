@@ -902,45 +902,77 @@ _RECORDATORIOS = {
     # (minutos desde el último mensaje de la persona, texto) — siempre dentro de la ventana de 24 h de Meta y
     # solo en horario de compradores (fuera de horario se salta al siguiente que corresponda).
     # 2026-12-09: pasan de 3 a 9 (≈ cada hora el mismo día + uno al día siguiente), cada uno con otro ángulo.
-    # Los de 90 min, 210 min y 450 min hacen una pregunta fácil: si la persona responde, Meta abre otras 24 h.
+    # Los de 90 min, 210 min y 450 min llevan detrás una pregunta con botones de respuesta rápida (_PREGUNTAS):
+    # al tocar uno se envía como mensaje de la persona y Meta abre otras 24 h.
     # Se cortan solos si la persona vuelve a escribir, dice que no quiere mensajes o bloquea la página.
     "es": [(30, "¿Todavía buscas dentista? 🦷 Llámanos y te conectamos con uno cerca de ti. "
                 "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (90, "¿Pudiste llamarnos? 😊 Respóndeme *sí* o *no* y te ayudo. Si la llamada no entró o se cortó, "
-                "intenta de nuevo ahora: presiona 1 para español y marca tu código postal."),
+           (90, "Si todavía no nos llamaste o la llamada no entró, intenta de nuevo ahora 📞 "
+                "Presiona 1 para español y marca tu código postal de 5 dígitos."),
            (150, "La llamada es gratis y en un par de minutos te ponemos en contacto con un dentista de tu zona 🦷 "
                  "Toca el botón, presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (210, "¿Qué tratamiento estás buscando? 🦷 Cuéntame aquí y te digo cómo te pueden ayudar. "
-                 "Cuando quieras, toca el botón: presiona 1 para español y marca tu código postal."),
+           (210, "Con una llamada te conectamos con un dentista cerca de ti 🦷 Cuando quieras, toca el botón: "
+                 "presiona 1 para español y marca tu código postal."),
            (270, "Cada día muchas personas nos llaman para encontrar dentista cerca de su casa 📞 "
                  "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
            (330, "Un consejo: ten a mano tu código postal antes de llamar, así la llamada es más rápida 📍 "
                  "Presiona 1 para español y márcalo completo cuando te lo pidan."),
            (390, "Si no te contestaron antes, ahora puede ser buen momento para intentarlo 😊 "
                  "Toca el botón, presiona 1 para español y marca tu código postal."),
-           (450, "¿Te gustaría que te recuerde mañana para llamar? Respóndeme *sí* y te escribo 😊 "
-                 "Si puedes ahora, toca el botón: presiona 1 para español y marca tu código postal."),
+           (450, "Si puedes ahora, toca el botón para llamar 😊 "
+                 "Presiona 1 para español y marca tu código postal de 5 dígitos."),
            (22 * 60, "¡Buen día! 😊 Si todavía necesitas dentista, hoy te podemos ayudar. "
                      "Toca el botón para llamar: presiona 1 para español y marca tu código postal de 5 dígitos.")],
     "en": [(30, "Still looking for a dentist? 🦷 Give us a call and we'll connect you with one near you. "
                 "Have your 5-digit zip code ready."),
-           (90, "Were you able to reach us? 😊 Reply *yes* or *no* and I'll help. If the call didn't go through or "
-                "dropped, please try again now and type your 5-digit zip code when asked."),
+           (90, "If you haven't called yet or the call didn't go through, please try again now 📞 "
+                "Type your 5-digit zip code when asked."),
            (150, "The call is free and in a couple of minutes we connect you with a dentist in your area 🦷 "
                  "Tap the button and have your 5-digit zip code ready."),
-           (210, "What treatment are you looking for? 🦷 Tell me here and I'll let you know how they can help. "
-                 "Whenever you're ready, tap the button and have your zip code ready."),
+           (210, "One call and we connect you with a dentist near you 🦷 Whenever you're ready, tap the button "
+                 "and have your zip code ready."),
            (270, "Every day many people call us to find a dentist near home 📞 "
                  "Have your 5-digit zip code ready."),
            (330, "Quick tip: have your zip code handy before calling so the call goes faster 📍 "
                  "Type it in full when asked."),
            (390, "If nobody answered earlier, now may be a good time to try again 😊 "
                  "Tap the button and type your 5-digit zip code when asked."),
-           (450, "Would you like me to remind you tomorrow to call? Reply *yes* and I'll message you 😊 "
-                 "If you can now, tap the button and have your 5-digit zip code ready."),
+           (450, "If you can now, tap the button to call 😊 Have your 5-digit zip code ready."),
            (22 * 60, "Good morning! 😊 If you still need a dentist, we can help you today. "
                      "Tap the button to call and have your 5-digit zip code ready.")],
 }
+# Pregunta con botones de respuesta rápida que va DESPUÉS de la tarjeta de llamar (minutos → texto, opciones).
+# Al tocar un botón, Messenger lo envía como mensaje de la persona (máx. 20 caracteres por botón).
+_PREGUNTAS = {
+    "es": {90: ("¿Pudiste llamarnos? 😊", ["✅ Sí", "❌ No"]),
+           210: ("¿Qué tratamiento estás buscando? 🦷",
+                 ["Implantes", "Dentaduras", "Coronas o puentes", "Limpieza", "Otro"]),
+           450: ("¿Te gustaría que te recuerde mañana para llamar? 😊", ["✅ Sí, mañana", "No, gracias"])},
+    "en": {90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
+           210: ("What treatment are you looking for? 🦷",
+                 ["Implants", "Dentures", "Crowns or bridges", "Cleaning", "Other"]),
+           450: ("Would you like me to remind you tomorrow to call? 😊", ["✅ Yes, tomorrow", "No, thanks"])},
+}
+
+
+def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
+    """Mensaje con botones de respuesta rápida (quick replies)."""
+    token = _token(page_id)
+    if not token:
+        return False
+    try:
+        r = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
+            "recipient": {"id": psid}, "messaging_type": "RESPONSE",
+            "message": {"text": texto, "quick_replies": [
+                {"content_type": "text", "title": o[:20], "payload": f"RS_QR_{i}"} for i, o in enumerate(opciones)]}})
+    except Exception as e:
+        print(f"[messenger] error pregunta: {type(e).__name__}", flush=True)
+        return False
+    if r.status_code != 200:
+        print(f"[messenger] error pregunta ({r.status_code}): {r.text[:200]}", flush=True)
+    return r.status_code == 200
+
+
 # Reintento para quien dijo que la llamada no entró / se cortó / nadie contestó (etiqueta «No conecta»).
 REINTENTO_MIN = 25
 _REINTENTO = {
@@ -1072,11 +1104,17 @@ def _enviar_recordatorios() -> None:
                 default=None)
         if k is None:
             continue  # todavía no toca
-        texto = _RECORDATORIOS[idioma][k][1]
+        minutos, texto = _RECORDATORIOS[idioma][k]
         enviado = _boton_llamar(page_id, psid, idioma, texto)
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
+            pregunta = _PREGUNTAS[idioma].get(minutos)
+            if pregunta:
+                time.sleep(2)
+                if _preguntar(page_id, psid, *pregunta):
+                    _metrica(page_id, "preguntas")
+                    texto = f"{texto}\n\n{pregunta[0]} (botones: {' / '.join(pregunta[1])})"
             _historial(page_id, psid, texto)
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ?",
