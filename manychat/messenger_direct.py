@@ -1351,6 +1351,17 @@ def _avisar_feriado(page_id: str, psid: str, texto: str) -> None:
 
 def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = False) -> None:
     _no_disp.discard((page_id, psid))  # volvió a escribir: ya se le puede responder
+    # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
+    if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
+        for minutos, txt in _RECORDATORIOS["es"]:
+            _boton_llamar(page_id, psid, "es", txt)
+            time.sleep(1.5)
+            if minutos in _PREGUNTAS["es"]:
+                _preguntar(page_id, psid, *_PREGUNTAS["es"][minutos])
+                time.sleep(1.5)
+            break  # solo el primero (los botones solo se ven en el último mensaje)
+        print(f"[messenger] PRUEBA BOTONES enviada a {hashlib.sha256(psid.encode()).hexdigest()[:8]}", flush=True)
+        return
     with _cfg["get_conn"]() as c:
         fila = c.execute("SELECT pausado, avisado FROM fb_estado WHERE page_id=? AND psid=?",
                          (page_id, psid)).fetchone()
