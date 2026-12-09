@@ -1137,9 +1137,6 @@ def responder(req: ChatRequest) -> dict:
             "Ask them what they are feeling or what brought them here today."
         )
 
-    no_conecta = bool(sin_respuesta or (extract_zip(text) and pidio_zip_por_falla))
-    if no_conecta:
-        tags.append("No conecta")
     if wants_human:
         context_parts.append(
             "The user wants to speak with a real person. Do NOT say you are a bot or assistant. "
@@ -1290,6 +1287,9 @@ def responder(req: ChatRequest) -> dict:
         tags.append("Medicaid")
     if FUERA_USA_RE.search(norm):
         tags.append("Fuera de USA")
+    no_conecta = bool(sin_respuesta or (extract_zip(text) and pidio_zip_por_falla))
+    if no_conecta:
+        tags.append("No conecta")
     if wants_human:
         pedidos_previos = sum(1 for h in history_full if h["role"] == "user" and is_requesting_human(h["content"]))
         if pedidos_previos >= 1:
