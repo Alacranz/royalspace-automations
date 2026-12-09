@@ -512,6 +512,10 @@ async def recibir(request: Request, tareas: BackgroundTasks):
                   [(ev, "standby") for ev in entry.get("standby", [])]
         for ev, canal in eventos:
             msg = ev.get("message") or {}
+            pb = ev.get("postback") or {}
+            if pb.get("title") and not msg:
+                # Botón de opción tocado (postback): Messenger lo muestra como mensaje de la persona; lo tratamos igual.
+                msg = {"text": pb["title"], "mid": pb.get("mid") or f"pb:{page_id}:{ev.get('timestamp')}"}
             if msg.get("is_echo"):
                 _eco(page_id, ev, msg)
                 continue
@@ -947,8 +951,7 @@ _PREGUNTAS = {
     "es": {30: ("¿Te ayudo a encontrar dentista hoy? 😊", ["✅ Sí, por favor", "Tengo una duda"]),
            90: ("¿Pudiste llamarnos? 😊", ["✅ Sí", "❌ No"]),
            150: ("¿Para quién es la cita? 🦷", ["Para mí", "Para un familiar"]),
-           210: ("¿Qué tratamiento estás buscando? 🦷",
-                 ["Implantes", "Dentaduras", "Coronas o puentes", "Limpieza", "Otro"]),
+           210: ("¿Qué tratamiento estás buscando? 🦷", ["Implantes", "Dentaduras", "Otro tratamiento"]),
            270: ("¿Tienes dolor o es una urgencia?", ["Sí, tengo dolor", "No, es una consulta"]),
            330: ("¿A qué hora te queda mejor llamar? 📞", ["Ahora", "Más tarde", "Mañana"]),
            390: ("¿Qué pasó cuando llamaste?", ["No contestaron", "Se cortó", "Aún no llamo"]),
@@ -957,8 +960,7 @@ _PREGUNTAS = {
     "en": {30: ("Can I help you find a dentist today? 😊", ["✅ Yes, please", "I have a question"]),
            90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
            150: ("Who is the appointment for? 🦷", ["For me", "For a family member"]),
-           210: ("What treatment are you looking for? 🦷",
-                 ["Implants", "Dentures", "Crowns or bridges", "Cleaning", "Other"]),
+           210: ("What treatment are you looking for? 🦷", ["Implants", "Dentures", "Other treatment"]),
            270: ("Are you in pain or is it urgent?", ["Yes, I'm in pain", "No, just a checkup"]),
            330: ("What time works best for you to call? 📞", ["Now", "Later today", "Tomorrow"]),
            390: ("What happened when you called?", ["No one answered", "The call dropped", "Haven't called yet"]),
@@ -968,15 +970,18 @@ _PREGUNTAS = {
 
 
 def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
-    """Mensaje con botones de respuesta rápida (quick replies)."""
+    """Tarjeta con botones de opción (como el del teléfono, máx. 3). Al tocar uno, Messenger lo muestra como
+    mensaje de la persona y nos llega como postback (cuenta como respuesta: reabre las 24 h)."""
     token = _token(page_id)
     if not token:
         return False
     try:
         r = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
             "recipient": {"id": psid}, "messaging_type": "RESPONSE",
-            "message": {"text": texto, "quick_replies": [
-                {"content_type": "text", "title": o[:20], "payload": f"RS_QR_{i}"} for i, o in enumerate(opciones)]}})
+            "message": {"attachment": {"type": "template", "payload": {
+                "template_type": "button", "text": texto[:640],
+                "buttons": [{"type": "postback", "title": o[:20], "payload": f"RS_OPC_{i}"}
+                            for i, o in enumerate(opciones[:3])]}}}})
     except Exception as e:
         print(f"[messenger] error pregunta: {type(e).__name__}", flush=True)
         return False
