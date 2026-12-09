@@ -902,14 +902,15 @@ _RECORDATORIOS = {
     # (minutos desde el último mensaje de la persona, texto) — siempre dentro de la ventana de 24 h de Meta y
     # solo en horario de compradores (fuera de horario se salta al siguiente que corresponda).
     # 2026-12-09: pasan de 3 a 9 (≈ cada hora el mismo día + uno al día siguiente), cada uno con otro ángulo.
+    # Los de 90 min, 210 min y 450 min hacen una pregunta fácil: si la persona responde, Meta abre otras 24 h.
     # Se cortan solos si la persona vuelve a escribir, dice que no quiere mensajes o bloquea la página.
     "es": [(30, "¿Todavía buscas dentista? 🦷 Llámanos y te conectamos con uno cerca de ti. "
                 "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (90, "¿Pudiste llamarnos? 😊 Si la llamada no entró o se cortó, es que las líneas estaban muy llenas: "
-                "intenta de nuevo ahora. Presiona 1 para español y marca tu código postal."),
+           (90, "¿Pudiste llamarnos? 😊 Respóndeme *sí* o *no* y te ayudo. Si la llamada no entró o se cortó, "
+                "intenta de nuevo ahora: presiona 1 para español y marca tu código postal."),
            (150, "La llamada es gratis y en un par de minutos te ponemos en contacto con un dentista de tu zona 🦷 "
                  "Toca el botón, presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (210, "¿Tienes alguna duda antes de llamar? Escríbeme aquí y te ayudo 😊 "
+           (210, "¿Qué tratamiento estás buscando? 🦷 Cuéntame aquí y te digo cómo te pueden ayudar. "
                  "Cuando quieras, toca el botón: presiona 1 para español y marca tu código postal."),
            (270, "Cada día muchas personas nos llaman para encontrar dentista cerca de su casa 📞 "
                  "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
@@ -917,17 +918,17 @@ _RECORDATORIOS = {
                  "Presiona 1 para español y márcalo completo cuando te lo pidan."),
            (390, "Si no te contestaron antes, ahora puede ser buen momento para intentarlo 😊 "
                  "Toca el botón, presiona 1 para español y marca tu código postal."),
-           (450, "Seguimos aquí para ayudarte a encontrar dentista 🦷 Llámanos cuando puedas: "
-                 "presiona 1 para español y marca tu código postal de 5 dígitos."),
+           (450, "¿Te gustaría que te recuerde mañana para llamar? Respóndeme *sí* y te escribo 😊 "
+                 "Si puedes ahora, toca el botón: presiona 1 para español y marca tu código postal."),
            (22 * 60, "¡Buen día! 😊 Si todavía necesitas dentista, hoy te podemos ayudar. "
                      "Toca el botón para llamar: presiona 1 para español y marca tu código postal de 5 dígitos.")],
     "en": [(30, "Still looking for a dentist? 🦷 Give us a call and we'll connect you with one near you. "
                 "Have your 5-digit zip code ready."),
-           (90, "Were you able to reach us? 😊 If the call didn't go through or dropped, the lines were very busy: "
-                "please try again now and type your 5-digit zip code when asked."),
+           (90, "Were you able to reach us? 😊 Reply *yes* or *no* and I'll help. If the call didn't go through or "
+                "dropped, please try again now and type your 5-digit zip code when asked."),
            (150, "The call is free and in a couple of minutes we connect you with a dentist in your area 🦷 "
                  "Tap the button and have your 5-digit zip code ready."),
-           (210, "Any questions before you call? Write me here and I'll help 😊 "
+           (210, "What treatment are you looking for? 🦷 Tell me here and I'll let you know how they can help. "
                  "Whenever you're ready, tap the button and have your zip code ready."),
            (270, "Every day many people call us to find a dentist near home 📞 "
                  "Have your 5-digit zip code ready."),
@@ -935,8 +936,8 @@ _RECORDATORIOS = {
                  "Type it in full when asked."),
            (390, "If nobody answered earlier, now may be a good time to try again 😊 "
                  "Tap the button and type your 5-digit zip code when asked."),
-           (450, "We're still here to help you find a dentist 🦷 Call us whenever you can and have your "
-                 "5-digit zip code ready."),
+           (450, "Would you like me to remind you tomorrow to call? Reply *yes* and I'll message you 😊 "
+                 "If you can now, tap the button and have your 5-digit zip code ready."),
            (22 * 60, "Good morning! 😊 If you still need a dentist, we can help you today. "
                      "Tap the button to call and have your 5-digit zip code ready.")],
 }
@@ -1015,6 +1016,17 @@ def _atender_cola() -> None:
             _comentario(page_id, json.loads(v), forzar=True)
 
 
+def _historial(page_id: str, psid: str, texto: str) -> None:
+    """Guarda en el historial de la IA lo que mandó el sistema (recordatorio/reintento): si la persona responde
+    "sí" o "no", la IA sabe a qué está respondiendo."""
+    try:
+        with _cfg["get_conn"]() as c:
+            c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'assistant', ?)",
+                      (f"fb:{page_id}:{psid}", texto))
+    except Exception:
+        pass
+
+
 def _enviar_reintentos(ahora: int) -> None:
     """A quien dijo que la llamada no entró: ~25 min después, «ya puedes intentarlo de nuevo» con el botón."""
     with _cfg["get_conn"]() as c:
@@ -1027,6 +1039,8 @@ def _enviar_reintentos(ahora: int) -> None:
             idioma = idioma if idioma in _REINTENTO else "es"
             enviado = _boton_llamar(page_id, psid, idioma, _REINTENTO[idioma])
             _metrica(page_id, "reintentos" if enviado else _fallo(page_id, psid))
+            if enviado:
+                _historial(page_id, psid, _REINTENTO[idioma])
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET reintento = 0, reintento_env = ? WHERE page_id = ? AND psid = ?",
                       (ahora if enviado else 0, page_id, psid))
@@ -1063,6 +1077,7 @@ def _enviar_recordatorios() -> None:
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
+            _historial(page_id, psid, texto)
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ?",
                       (k + 1, page_id, psid))
