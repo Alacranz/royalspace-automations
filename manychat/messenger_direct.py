@@ -956,7 +956,7 @@ _RECORDATORIOS = {
 _PREGUNTAS = {
     "es": {30: ("¿Te ayudo a encontrar dentista hoy? 😊", ["✅ Sí, por favor", "Tengo una duda"]),
            90: ("¿Pudiste llamarnos? 😊", ["✅ Sí", "❌ No"]),
-           150: ("¿Para quién es la cita? 🦷", ["Para mí", "Para un familiar"]),
+           150: ("¿Para cuándo te gustaría tu cita? 📅", ["⚡ Lo antes posible", "📅 Esta semana", "🗓️ Más adelante"]),
            210: ("¿Qué tratamiento estás buscando? 🦷", ["Implantes", "Dentaduras", "Otro tratamiento"]),
            270: ("¿Tienes dolor o es una urgencia?", ["Sí, tengo dolor", "No, es una consulta"]),
            330: ("¿A qué hora te queda mejor llamar? 📞", ["Ahora", "Más tarde", "Mañana"]),
@@ -965,7 +965,7 @@ _PREGUNTAS = {
            22 * 60: ("¿Sigues buscando dentista? 🦷", ["✅ Sí", "Ya encontré"])},
     "en": {30: ("Can I help you find a dentist today? 😊", ["✅ Yes, please", "I have a question"]),
            90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
-           150: ("Who is the appointment for? 🦷", ["For me", "For a family member"]),
+           150: ("When would you like your appointment? 📅", ["⚡ As soon as I can", "📅 This week", "🗓️ Later on"]),
            210: ("What treatment are you looking for? 🦷", ["Implants", "Dentures", "Other treatment"]),
            270: ("Are you in pain or is it urgent?", ["Yes, I'm in pain", "No, just a checkup"]),
            330: ("What time works best for you to call? 📞", ["Now", "Later today", "Tomorrow"]),
