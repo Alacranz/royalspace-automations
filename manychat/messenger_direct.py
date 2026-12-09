@@ -668,8 +668,8 @@ def _telefono(page_id: str, idioma: str) -> str:
     return f"+{num}" if len(num) == 11 else ""
 
 
-# Landing de cada fanpage (botón «🌐 dentistlatino.com» en algunos recordatorios). Solo español: en inglés no hay
-# landing por MB, así que esos chats reciben la tarjeta normal. Los botones principales de cada landing usan el
+# Landing de cada fanpage (botón «🌐 dentistlatino.com» en algunos recordatorios). Solo Dentista Latino tiene landing
+# en inglés; en las demás los chats en inglés reciben la tarjeta normal. Edwar confirmó los números (2026-12-09). Los botones principales de cada landing usan el
 # mismo número de su fanpage (verificado 2026-12-09).
 LANDINGS = {
     "617088438163804": {"es": "https://dentistlatino.com/home-spa-cary/"},     # ProCare · Caribay
@@ -679,7 +679,8 @@ LANDINGS = {
     "206710499198387": {"es": "https://dentistlatino.com/home-spa-seb/"},      # Marina Wilson · Sebastian
     "220499631147731": {"es": "https://dentistlatino.com/home-spa-est/"},      # PerfectSmile · Esteban
     "231985673330880": {"es": "https://dentistlatino.com/home-spa-l/"},        # Dental Care Professionals · Luis
-    "100806385416210": {"es": "https://dentistlatino.com/home-spa/"},          # Dentista Latino · Angela
+    "100806385416210": {"es": "https://dentistlatino.com/home-spa/",            # Dentista Latino · Angela
+                        "en": "https://dentistlatino.com/"},
     "198222373382362": {"es": "https://dentistlatino.com/home-spa-dou/"},      # Dental Smile Clinic · You
 }
 LANDING_EN_MINUTOS = (210, 330, 22 * 60)  # recordatorios que llevan el botón de la landing
