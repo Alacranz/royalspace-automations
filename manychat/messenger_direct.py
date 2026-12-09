@@ -960,7 +960,7 @@ _PREGUNTAS = {
            270: ("¿Tienes dolor o es una urgencia?", ["Sí, tengo dolor", "No, es una consulta"]),
            330: ("¿A qué hora te queda mejor llamar? 📞", ["Ahora", "Más tarde", "Mañana"]),
            390: ("¿Qué pasó cuando llamaste?", ["No contestaron", "Se cortó", "Aún no llamo"]),
-           450: ("¿Te gustaría que te recuerde mañana para llamar? 😊", ["✅ Sí, mañana", "No, gracias"]),
+           450: ("¿Te gustaría que te recuerde mañana para llamar? 😊", ["✅ Sí, recuérdame", "📞 Llamo ahora", "⏰ Hoy más tarde"]),
            22 * 60: ("¿Sigues buscando dentista? 🦷", ["✅ Sí", "Ya encontré"])},
     "en": {30: ("Can I help you find a dentist today? 😊", ["✅ Yes, please", "I have a question"]),
            90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
@@ -969,7 +969,7 @@ _PREGUNTAS = {
            270: ("Are you in pain or is it urgent?", ["Yes, I'm in pain", "No, just a checkup"]),
            330: ("What time works best for you to call? 📞", ["Now", "Later today", "Tomorrow"]),
            390: ("What happened when you called?", ["No one answered", "The call dropped", "Haven't called yet"]),
-           450: ("Would you like me to remind you tomorrow to call? 😊", ["✅ Yes, tomorrow", "No, thanks"]),
+           450: ("Would you like me to remind you tomorrow to call? 😊", ["✅ Yes, remind me", "📞 I'll call now", "⏰ Later today"]),
            22 * 60: ("Are you still looking for a dentist? 🦷", ["✅ Yes", "Found one already"])},
 }
 
