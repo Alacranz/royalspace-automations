@@ -996,7 +996,47 @@ _REINTENTO = {
 N_RECORDATORIOS = len(_RECORDATORIOS["es"])
 
 
+def _prueba_recordatorio() -> None:
+    """Prueba manual: MESSENGER_PRUEBA_NOMBRE="Nombre" manda UNA vez la tarjeta + pregunta con botones del
+    recordatorio de 1:30 h a quien con ese nombre escribió en la última hora (para ver cómo se ve)."""
+    nombre = (os.environ.get("MESSENGER_PRUEBA_NOMBRE") or "").strip().lower()
+    if not nombre:
+        return
+    with _cfg["get_conn"]() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS fb_sistema (clave TEXT PRIMARY KEY, valor TEXT, ts INTEGER)")
+        if c.execute("SELECT 1 FROM fb_sistema WHERE clave=?", (f"prueba:{nombre}",)).fetchone():
+            return
+        filas = c.execute("SELECT page_id, psid, idioma FROM fb_estado WHERE ult_usuario > ? "
+                          "ORDER BY ult_usuario DESC LIMIT 400", (int(time.time()) - 3600,)).fetchall()
+    for page_id, psid, idioma in filas:
+        try:
+            r = requests.get(f"{GRAPH}/{psid}", params={"fields": "name", "access_token": _token(page_id)},
+                             timeout=10)
+            n = ((r.json() or {}).get("name") or "").lower()
+        except Exception:
+            continue
+        if nombre in n:
+            idioma = idioma if idioma in _RECORDATORIOS else "es"
+            minutos, texto = _RECORDATORIOS[idioma][1]
+            ok = _boton_llamar(page_id, psid, idioma, texto)
+            time.sleep(2)
+            ok2 = _preguntar(page_id, psid, *_PREGUNTAS[idioma][minutos])
+            print(f"[messenger] PRUEBA recordatorio a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
+                  f"(página {page_id}): tarjeta={ok} botones={ok2}", flush=True)
+            with _cfg["get_conn"]() as c:
+                c.execute("INSERT OR REPLACE INTO fb_sistema VALUES (?, 'ok', ?)",
+                          (f"prueba:{nombre}", int(time.time())))
+            return
+    print(f"[messenger] PRUEBA: no encontré a nadie con ese nombre en la última hora ({len(filas)} chats)",
+          flush=True)
+
+
 def _bucle_recordatorios() -> None:
+    time.sleep(30)
+    try:
+        _prueba_recordatorio()
+    except Exception as e:
+        print(f"[messenger] error prueba: {type(e).__name__}", flush=True)
     while True:
         time.sleep(300)
         try:
