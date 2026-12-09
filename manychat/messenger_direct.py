@@ -871,7 +871,8 @@ def resumen(dia: str | None = None) -> dict:
     claves = ("chats", "es", "en", "respuestas", "tarjetas", "recordatorios", "comentarios",
               "errores_envio", "errores_comentario", "no_disponible", "dejado_a_otra_app",
               "preguntas", "botones_tocados", "reintentos", "sin_interes", "solo_manana", "error_pregunta",
-              "error_boton")
+              "error_boton", "ya_encontro", "cita_si", "cita_no", "quiere_llamar", "exp_excelente", "exp_buena",
+              "exp_mejorar")
     tot = {k: sum(p.get(k, 0) for p in pags.values()) for k in claves}
     tot["etiquetas"] = {}
     for p in pags.values():
@@ -994,6 +995,85 @@ def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool
         print(f"[messenger] error pregunta ({r.status_code}): {r.text[:200]}", flush=True)
         _metrica(page_id, "error_pregunta")
     return r.status_code == 200
+
+
+# Flujo de cierre para quien toca «Ya encontré»: ¿ya tiene cita? → experiencia (2026-12-09).
+_CIERRE = {
+    "es": {"cita_q": ("¡Qué bueno! 😊 ¿Ya tienes tu cita programada?",
+                      ["✅ Sí, ya tengo cita", "📅 Aún no", "📞 Quiero llamar"]),
+           "cita_si": "¡Excelente! 🎉 Que te vaya muy bien en tu cita. Si más adelante necesitas otro tratamiento, "
+                      "aquí estamos.",
+           "cita_no": "¡Te ayudamos a conseguirla hoy mismo! 📞 Llámanos, presiona 1 para español y marca tu código "
+                      "postal de 5 dígitos.",
+           "llamar": "¡Perfecto! 📞 Toca el botón para llamar, presiona 1 para español y marca tu código postal de "
+                     "5 dígitos.",
+           "exp_q": ("¿Cómo fue tu experiencia con nosotros?", ["⭐ Excelente", "👍 Buena", "🤔 Podría mejorar"]),
+           "exp_ok": "¡Muchas gracias por contarnos! 🙏 Te deseamos lo mejor con tu sonrisa 😊",
+           "exp_mejorar": "Gracias por decírnoslo 🙏 ¿Qué podríamos hacer mejor? Cuéntame aquí, nos ayuda mucho."},
+    "en": {"cita_q": ("That's great! 😊 Do you already have your appointment scheduled?",
+                      ["✅ Yes, I have one", "📅 Not yet", "📞 I want to call"]),
+           "cita_si": "Excellent! 🎉 Good luck with your appointment. If you need another treatment later, we're "
+                      "here for you.",
+           "cita_no": "We can help you get one today! 📞 Give us a call and type your 5-digit zip code when asked.",
+           "llamar": "Perfect! 📞 Tap the button to call and type your 5-digit zip code when asked.",
+           "exp_q": ("How was your experience with us?", ["⭐ Excellent", "👍 Good", "🤔 Could be better"]),
+           "exp_ok": "Thank you so much for letting us know! 🙏 We wish you the best with your smile 😊",
+           "exp_mejorar": "Thanks for telling us 🙏 What could we do better? Tell me here, it really helps."},
+}
+
+
+def _texto_boton(texto: str) -> str:
+    return re.sub(r"\s+", " ", (texto or "").strip()).lower()
+
+
+def _estado_boton(page_id: str, psid: str, idioma: str, recordatorios: int) -> None:
+    """La persona tocó un botón: ventana de 24 h reabierta y recordatorios en el paso indicado."""
+    with _cfg["get_conn"]() as c:
+        c.execute("""INSERT INTO fb_estado (page_id, psid, pausado, avisado, ult_usuario, recordatorios, idioma)
+                     VALUES (?,?,0,0,?,?,?)
+                     ON CONFLICT(page_id, psid) DO UPDATE SET ult_usuario=excluded.ult_usuario,
+                       recordatorios=excluded.recordatorios, idioma=excluded.idioma, reintento=0""",
+                  (page_id, psid, int(time.time()), recordatorios, idioma))
+
+
+def _flujo_cierre(page_id: str, psid: str, texto: str) -> bool:
+    """Respuestas fijas a los botones del cierre. Devuelve True si el mensaje era uno de esos botones."""
+    t = _texto_boton(texto)
+    for idioma, c in _CIERRE.items():
+        cita, exp = [_texto_boton(o) for o in c["cita_q"][1]], [_texto_boton(o) for o in c["exp_q"][1]]
+        encontro = {"es": "ya encontré", "en": "found one already"}[idioma]
+        sid = f"fb:{page_id}:{psid}"
+        if t not in (encontro, *cita, *exp):
+            continue
+        with _cfg["get_conn"]() as conn:
+            conn.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'user', ?)", (sid, texto))
+        if t == encontro:
+            _estado_boton(page_id, psid, idioma, N_RECORDATORIOS)
+            if _preguntar(page_id, psid, *c["cita_q"]):
+                _historial(page_id, psid, f"{c['cita_q'][0]} (botones: {' / '.join(c['cita_q'][1])})")
+            _metrica(page_id, "ya_encontro")
+        elif t == cita[0]:  # ya tiene cita
+            _estado_boton(page_id, psid, idioma, N_RECORDATORIOS)
+            _enviar(page_id, psid, c["cita_si"])
+            time.sleep(2)
+            _preguntar(page_id, psid, *c["exp_q"])
+            _historial(page_id, psid, f"{c['cita_si']}\n\n{c['exp_q'][0]} (botones: {' / '.join(c['exp_q'][1])})")
+            _metrica(page_id, "cita_si")
+        elif t in (cita[1], cita[2]):  # aún no / quiere llamar: vuelve el seguimiento
+            _estado_boton(page_id, psid, idioma, 0)
+            txt = c["cita_no"] if t == cita[1] else c["llamar"]
+            _boton_llamar(page_id, psid, idioma, txt)
+            _historial(page_id, psid, txt)
+            _metrica(page_id, "cita_no" if t == cita[1] else "quiere_llamar")
+        else:  # experiencia
+            _estado_boton(page_id, psid, idioma, N_RECORDATORIOS)
+            txt = c["exp_mejorar"] if t == exp[2] else c["exp_ok"]
+            _enviar(page_id, psid, txt)
+            _historial(page_id, psid, txt)
+            _metrica(page_id, ("exp_excelente", "exp_buena", "exp_mejorar")[exp.index(t)])
+        print(f"[messenger] CIERRE «{texto[:20]}» → {hashlib.sha256(psid.encode()).hexdigest()[:8]}", flush=True)
+        return True
+    return False
 
 
 # Reintento para quien dijo que la llamada no entró / se cortó / nadie contestó (etiqueta «No conecta»).
@@ -1376,6 +1456,8 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     with _cfg["get_conn"]() as c:
         fila = c.execute("SELECT pausado, avisado FROM fb_estado WHERE page_id=? AND psid=?",
                          (page_id, psid)).fetchone()
+    if not (fila and fila[0]) and _cfg["abierto"]() and _flujo_cierre(page_id, psid, texto):
+        return
     if _BORRAR.search(texto or ""):
         sid = f"fb:{page_id}:{psid}"
         with _cfg["get_conn"]() as c:
