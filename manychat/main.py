@@ -1315,6 +1315,11 @@ def responder(req: ChatRequest) -> dict:
         "language":     final_lang,
         "tags":         tags,
         "no_conecta":   no_conecta,
+        # Dijo que sí a "¿te recuerdo mañana?": solo queda el recordatorio del día siguiente.
+        "solo_manana":  bool(last_assistant_msg and re.search(r"recuerde ma[nñ]ana|remind you tomorrow",
+                                                              last_assistant_msg, re.I)
+                             and re.match(r"\s*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b",
+                                          norm, re.I)),
         "language_source": _lang_source,
         "abierto":      is_business_hours(),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.

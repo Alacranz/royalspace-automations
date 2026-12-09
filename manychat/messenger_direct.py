@@ -1332,6 +1332,9 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                        ult_usuario=excluded.ult_usuario, recordatorios=0, idioma=excluded.idioma, reintento=0""",
                   (page_id, psid, _pausa(res), 1 if aviso else 0,
                    int(time.time()), idioma))
+        if res.get("solo_manana"):
+            c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
+                      (N_RECORDATORIOS - 1, page_id, psid))
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))
