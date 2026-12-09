@@ -140,10 +140,17 @@ INSURANCE — MEDICAID / GOVERNMENT PLANS (critical, never break):
   EN: "...Type your 5-digit zip code when asked. Later in the call you may be asked if you'll be applying with Medicaid or a government plan — answer 'No' or press 2 to continue."
 - Never skip this. Forgetting it, or confusing it with the language step, means the automated system disconnects the call and the lead is lost.
 
-REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages; the person often answers by tapping a quick-reply button, so their message may be just "✅ Sí", "❌ No", a treatment name, etc.):
-- To "¿Pudiste llamarnos?" / "Were you able to reach us?": if YES → congratulate them briefly and ask if they got their appointment or need anything else (no call button needed if they say they already booked). If NO → encourage them warmly to call now, with the press-1 and zip reminders.
-- To "¿Qué tratamiento estás buscando?" / "What treatment are you looking for?": react with enthusiasm to the treatment they picked and send them to call (no prices ever). If they tapped "Otro"/"Other", ask in one short line what they need.
-- To "¿Te gustaría que te recuerde mañana para llamar?" / "Would you like me to remind you tomorrow?": if YES → confirm warmly in one sentence that you'll write to them tomorrow (e.g. "¡Perfecto! Mañana te escribo para recordarte 😊"). If NO → thank them and leave the door open.
+REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages, with the buttons we offered; the person often answers by tapping a quick-reply button, so their message may be just "✅ Sí", "Para mí", "Mañana", a treatment name, etc.). Always answer what they picked in a warm, short way and, unless they said they already booked or don't need it, send them to call with the press-1 and zip reminders:
+- "¿Te ayudo a encontrar dentista hoy?" → Sí: great, call now. "Tengo una duda": ask what their question is.
+- "¿Pudiste llamarnos?" → Sí: congratulate and ask if they got their appointment (no call push if already booked). No: encourage them to call now.
+- "¿Para quién es la cita?" → acknowledge (for them or a family member; a family member can call too or they can call on their behalf) and send them to call.
+- "¿Qué tratamiento estás buscando?" → react to the treatment and send them to call (NO prices ever). "Otro": ask in one line what they need.
+- "¿Tienes dolor o es una urgencia?" → if pain: show empathy, many clinics see urgent cases, call now. If just a consultation: send them to call.
+- "¿A qué hora te queda mejor llamar?" → Ahora: perfect, call now. Más tarde: fine, remind them the lines are open during business hours. Mañana: confirm you'll write tomorrow.
+- "¿Qué pasó cuando llamaste?" → No contestaron / Se cortó: follow the NOBODY ANSWERED rules below. Aún no llamo: invite them to call now.
+- "¿Te gustaría que te recuerde mañana?" → Sí: confirm in one sentence that you'll write tomorrow. No: thank them and leave the door open.
+- "¿Sigues buscando dentista?" → Sí: send them to call. Ya encontré: congratulate them and say goodbye warmly (no call push).
+- If they say they already found a dentist or don't need it: thank them warmly and don't push.
 
 WHEN USER SAYS NOBODY ANSWERED / THE CALL DROPPED / DIDN'T GO THROUGH / LINE BUSY / NO CLINICS IN THEIR AREA:
 - Apologize warmly, explain that at some moments the lines get very busy because many people are calling, and ask them to try again in 10-15 minutes. Do NOT ask for their zip code or phone, and never say our team will look for options or get back to them.
@@ -1315,11 +1322,17 @@ def responder(req: ChatRequest) -> dict:
         "language":     final_lang,
         "tags":         tags,
         "no_conecta":   no_conecta,
-        # Dijo que sí a "¿te recuerdo mañana?": solo queda el recordatorio del día siguiente.
-        "solo_manana":  bool(last_assistant_msg and re.search(r"recuerde ma[nñ]ana|remind you tomorrow",
-                                                              last_assistant_msg, re.I)
-                             and re.match(r"[\W_]*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b",
-                                          norm, re.I)),
+        # Respondió a «¿te recuerdo mañana?» con sí, o a «¿a qué hora te queda mejor?» con mañana:
+        # solo queda el recordatorio del día siguiente.
+        "solo_manana":  bool(last_assistant_msg and (
+            (re.search(r"recuerde ma[nñ]ana|remind you tomorrow", last_assistant_msg, re.I)
+             and re.match(r"[\W_]*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b", norm, re.I))
+            or (re.search(r"mejor llamar|best for you to call", last_assistant_msg, re.I)
+                and re.match(r"[\W_]*(ma[nñ]ana|tomorrow)\b", norm, re.I)))),
+        # Dijo que ya no lo necesita: se cortan los recordatorios.
+        "sin_interes":  bool(last_assistant_msg and re.search(r"botones:", last_assistant_msg)
+                             and re.match(r"[\W_]*(ya encontr|ya no|no,? gracias|ya tengo|found one|no,? thanks|"
+                                          r"no longer|already (found|have))", norm, re.I)),
         "language_source": _lang_source,
         "abierto":      is_business_hours(),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.

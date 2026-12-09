@@ -902,8 +902,8 @@ _RECORDATORIOS = {
     # (minutos desde el último mensaje de la persona, texto) — siempre dentro de la ventana de 24 h de Meta y
     # solo en horario de compradores (fuera de horario se salta al siguiente que corresponda).
     # 2026-12-09: pasan de 3 a 9 (≈ cada hora el mismo día + uno al día siguiente), cada uno con otro ángulo.
-    # Los de 90 min, 210 min y 450 min llevan detrás una pregunta con botones de respuesta rápida (_PREGUNTAS):
-    # al tocar uno se envía como mensaje de la persona y Meta abre otras 24 h.
+    # Todos llevan detrás una pregunta con botones de respuesta rápida (_PREGUNTAS): al tocar uno se envía como
+    # mensaje de la persona, Meta abre otras 24 h y el ciclo de recordatorios vuelve a empezar.
     # Se cortan solos si la persona vuelve a escribir, dice que no quiere mensajes o bloquea la página.
     "es": [(30, "¿Todavía buscas dentista? 🦷 Llámanos y te conectamos con uno cerca de ti. "
                 "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
@@ -944,14 +944,26 @@ _RECORDATORIOS = {
 # Pregunta con botones de respuesta rápida que va DESPUÉS de la tarjeta de llamar (minutos → texto, opciones).
 # Al tocar un botón, Messenger lo envía como mensaje de la persona (máx. 20 caracteres por botón).
 _PREGUNTAS = {
-    "es": {90: ("¿Pudiste llamarnos? 😊", ["✅ Sí", "❌ No"]),
+    "es": {30: ("¿Te ayudo a encontrar dentista hoy? 😊", ["✅ Sí, por favor", "Tengo una duda"]),
+           90: ("¿Pudiste llamarnos? 😊", ["✅ Sí", "❌ No"]),
+           150: ("¿Para quién es la cita? 🦷", ["Para mí", "Para un familiar"]),
            210: ("¿Qué tratamiento estás buscando? 🦷",
                  ["Implantes", "Dentaduras", "Coronas o puentes", "Limpieza", "Otro"]),
-           450: ("¿Te gustaría que te recuerde mañana para llamar? 😊", ["✅ Sí, mañana", "No, gracias"])},
-    "en": {90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
+           270: ("¿Tienes dolor o es una urgencia?", ["Sí, tengo dolor", "No, es una consulta"]),
+           330: ("¿A qué hora te queda mejor llamar? 📞", ["Ahora", "Más tarde", "Mañana"]),
+           390: ("¿Qué pasó cuando llamaste?", ["No contestaron", "Se cortó", "Aún no llamo"]),
+           450: ("¿Te gustaría que te recuerde mañana para llamar? 😊", ["✅ Sí, mañana", "No, gracias"]),
+           22 * 60: ("¿Sigues buscando dentista? 🦷", ["✅ Sí", "Ya encontré"])},
+    "en": {30: ("Can I help you find a dentist today? 😊", ["✅ Yes, please", "I have a question"]),
+           90: ("Were you able to reach us? 😊", ["✅ Yes", "❌ No"]),
+           150: ("Who is the appointment for? 🦷", ["For me", "For a family member"]),
            210: ("What treatment are you looking for? 🦷",
                  ["Implants", "Dentures", "Crowns or bridges", "Cleaning", "Other"]),
-           450: ("Would you like me to remind you tomorrow to call? 😊", ["✅ Yes, tomorrow", "No, thanks"])},
+           270: ("Are you in pain or is it urgent?", ["Yes, I'm in pain", "No, just a checkup"]),
+           330: ("What time works best for you to call? 📞", ["Now", "Later today", "Tomorrow"]),
+           390: ("What happened when you called?", ["No one answered", "The call dropped", "Haven't called yet"]),
+           450: ("Would you like me to remind you tomorrow to call? 😊", ["✅ Yes, tomorrow", "No, thanks"]),
+           22 * 60: ("Are you still looking for a dentist? 🦷", ["✅ Yes", "Found one already"])},
 }
 
 
@@ -1370,7 +1382,10 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                        ult_usuario=excluded.ult_usuario, recordatorios=0, idioma=excluded.idioma, reintento=0""",
                   (page_id, psid, _pausa(res), 1 if aviso else 0,
                    int(time.time()), idioma))
-        if res.get("solo_manana"):
+        if res.get("sin_interes"):  # "Ya encontré", "No, gracias": no se le manda nada más
+            c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
+                      (N_RECORDATORIOS, page_id, psid))
+        elif res.get("solo_manana"):
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
                       (N_RECORDATORIOS - 1, page_id, psid))
         if res.get("no_conecta"):
