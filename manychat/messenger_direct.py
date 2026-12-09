@@ -668,7 +668,29 @@ def _telefono(page_id: str, idioma: str) -> str:
     return f"+{num}" if len(num) == 11 else ""
 
 
-def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "") -> bool:
+# Landing de cada fanpage (botón «🌐 dentistlatino.com» en algunos recordatorios). Solo español: en inglés no hay
+# landing por MB, así que esos chats reciben la tarjeta normal. Los botones principales de cada landing usan el
+# mismo número de su fanpage (verificado 2026-12-09).
+LANDINGS = {
+    "617088438163804": {"es": "https://dentistlatino.com/home-spa-cary/"},     # ProCare · Caribay
+    "579457641927025": {"es": "https://dentistlatino.com/home-spa-cordova/"},  # Selena Humboldt · Cordova
+    "615312844992080": {"es": "https://dentistlatino.com/home-spa-cla/"},      # Olivia Garcia · Clara
+    "483631408161200": {"es": "https://dentistlatino.com/home-spa-kevin/"},    # Arlet Allerton · Kevin
+    "206710499198387": {"es": "https://dentistlatino.com/home-spa-seb/"},      # Marina Wilson · Sebastian
+    "220499631147731": {"es": "https://dentistlatino.com/home-spa-est/"},      # PerfectSmile · Esteban
+    "231985673330880": {"es": "https://dentistlatino.com/home-spa-l/"},        # Dental Care Professionals · Luis
+    "100806385416210": {"es": "https://dentistlatino.com/home-spa/"},          # Dentista Latino · Angela
+    "198222373382362": {"es": "https://dentistlatino.com/home-spa-dou/"},      # Dental Smile Clinic · You
+}
+LANDING_EN_MINUTOS = (210, 330, 22 * 60)  # recordatorios que llevan el botón de la landing
+
+
+def _landing(page_id: str, idioma: str) -> str:
+    url = (LANDINGS.get(page_id) or {}).get(idioma, "")
+    return f"{url}?utm_source=messenger&utm_medium=bot" if url else ""
+
+
+def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: str = "") -> bool:
     """Tarjeta igual a la de ManyChat: '📞 CALL NOW' + botón con el número de ESA página."""
     # Incluye las tarjetas que quedaron programadas antes de que empezara el cierre.
     if _cfg.get("aviso_feriado", lambda: "")():
@@ -685,7 +707,8 @@ def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "") -> bool
             "recipient": {"id": psid}, "messaging_type": "RESPONSE",
             "message": {"attachment": {"type": "template", "payload": {
                 "template_type": "button", "text": cuerpo[:640],
-                "buttons": [{"type": "phone_number", "title": titulo, "payload": tel}]}}}})
+                "buttons": [{"type": "phone_number", "title": titulo, "payload": tel}]
+                + ([{"type": "web_url", "url": web, "title": "🌐 dentistlatino.com"}] if web else [])}}}})
     except Exception as e:
         print(f"[messenger] error botón: {type(e).__name__}", flush=True)
         _metrica(page_id, "error_boton")
@@ -1248,7 +1271,10 @@ def _enviar_recordatorios() -> None:
         if k is None:
             continue  # todavía no toca
         minutos, texto = _RECORDATORIOS[idioma][k]
-        enviado = _boton_llamar(page_id, psid, idioma, texto)
+        web = _landing(page_id, idioma) if minutos in LANDING_EN_MINUTOS else ""
+        enviado = _boton_llamar(page_id, psid, idioma, texto, web)
+        if enviado and web:
+            _metrica(page_id, "landing_enviada")
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
@@ -1445,7 +1471,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
     if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
         for minutos, txt in _RECORDATORIOS["es"]:
-            _boton_llamar(page_id, psid, "es", txt)
+            _boton_llamar(page_id, psid, "es", txt, _landing(page_id, "es"))
             time.sleep(1.5)
             if minutos in _PREGUNTAS["es"]:
                 _preguntar(page_id, psid, *_PREGUNTAS["es"][minutos])
