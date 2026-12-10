@@ -1139,6 +1139,12 @@ _REINTENTO = {
     "en": "You can try again now! 😊 The lines free up every few minutes. Tap the button and type your full "
           "5-digit zip code when asked.",
 }
+# 2026-12-10: Meta suspendió la cuenta de desarrollador (condición 7.e.i.2) un día después de pasar a 9
+# recordatorios. Se vuelve a 3 por persona, con sus botones: los 3 con más toques del 9-10 dic (30 min
+# «¿Te ayudo…?», 90 min «¿Pudiste llamarnos?» ≈50 toques, 22 h «¿Sigues buscando?» con el cierre «Ya encontré»).
+# Los demás textos quedan arriba por si se quieren reutilizar, pero no se envían.
+_MINUTOS_PERMITIDOS = (30, 90, 22 * 60)
+_RECORDATORIOS = {k: [r for r in v if r[0] in _MINUTOS_PERMITIDOS] for k, v in _RECORDATORIOS.items()}
 N_RECORDATORIOS = len(_RECORDATORIOS["es"])
 
 
@@ -1322,6 +1328,7 @@ def _enviar_recordatorios() -> None:
                       (k + 1, page_id, psid))
         print(f"[messenger] recordatorio {k + 1} a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
               f"({idioma}) enviado={enviado}", flush=True)
+        time.sleep(8)  # espaciar envíos: nada de ráfagas
 
 
 ETIQUETA_MANUAL = os.environ.get("MESSENGER_ETIQUETA_MANUAL") or "Sugerir zip"
