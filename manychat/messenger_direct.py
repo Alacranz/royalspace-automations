@@ -939,9 +939,9 @@ _RECORDATORIOS = {
     # Todos llevan detrás una pregunta con botones de respuesta rápida (_PREGUNTAS): al tocar uno se envía como
     # mensaje de la persona, Meta abre otras 24 h y el ciclo de recordatorios vuelve a empezar.
     # Se cortan solos si la persona vuelve a escribir, dice que no quiere mensajes o bloquea la página.
-    "es": [(30, "¿Todavía buscas dentista? 🦷 Llámanos y te conectamos con uno cerca de ti. "
+    "es": [(30, "📞 Recuerda agendar tu cita llamando ahora. ¡Quedamos atentos a tu llamada! 😊 "
                 "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (90, "Si todavía no nos llamaste o la llamada no entró, intenta de nuevo ahora 📞 "
+           (90, "😊 Aún estás a tiempo de agendar tu cita hoy. Llámanos ahora, ¡quedamos atentos! "
                 "Presiona 1 para español y marca tu código postal de 5 dígitos."),
            (150, "La llamada es gratis y en un par de minutos te ponemos en contacto con un dentista de tu zona 🦷 "
                  "Toca el botón, presiona 1 para español y marca tu código postal de 5 dígitos."),
@@ -955,11 +955,11 @@ _RECORDATORIOS = {
                  "Toca el botón, presiona 1 para español y marca tu código postal."),
            (450, "Si puedes ahora, toca el botón para llamar 😊 "
                  "Presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (22 * 60, "¡Buen día! 😊 Si todavía necesitas dentista, hoy te podemos ayudar. "
-                     "Toca el botón para llamar: presiona 1 para español y marca tu código postal de 5 dígitos.")],
-    "en": [(30, "Still looking for a dentist? 🦷 Give us a call and we'll connect you with one near you. "
+           (22 * 60, "{saludo} 😊 Te recordamos que hoy puedes agendar tu cita llamándonos. ¡Quedamos atentos a "
+                     "tu llamada! 📞 Presiona 1 para español y marca tu código postal de 5 dígitos.")],
+    "en": [(30, "📞 Remember to book your appointment by calling now. We're looking forward to your call! 😊 "
                 "Have your 5-digit zip code ready."),
-           (90, "If you haven't called yet or the call didn't go through, please try again now 📞 "
+           (90, "😊 There's still time to book your appointment today. Call us now, we're here for you! "
                 "Type your 5-digit zip code when asked."),
            (150, "The call is free and in a couple of minutes we connect you with a dentist in your area 🦷 "
                  "Tap the button and have your 5-digit zip code ready."),
@@ -972,8 +972,8 @@ _RECORDATORIOS = {
            (390, "If nobody answered earlier, now may be a good time to try again 😊 "
                  "Tap the button and type your 5-digit zip code when asked."),
            (450, "If you can now, tap the button to call 😊 Have your 5-digit zip code ready."),
-           (22 * 60, "Good morning! 😊 If you still need a dentist, we can help you today. "
-                     "Tap the button to call and have your 5-digit zip code ready.")],
+           (22 * 60, "{saludo} 😊 Just a reminder that you can book your appointment today by calling us. "
+                     "We're looking forward to your call! 📞 Have your 5-digit zip code ready.")],
 }
 # Pregunta con botones de respuesta rápida que va DESPUÉS de la tarjeta de llamar (minutos → texto, opciones).
 # Al tocar un botón, Messenger lo envía como mensaje de la persona (máx. 20 caracteres por botón).
@@ -1017,6 +1017,18 @@ _PREGUNTAS_FINDE = {
                450: ("Today (Saturday) clinics answer until 3 PM Eastern 📞 Can you call before then?",
                      ["📞 I'll call now", "⏰ In a bit"])}},
 }
+
+
+def _saludo(idioma: str) -> str:
+    """Buenos días / buenas tardes / buenas noches según la hora del Este (horario de los compradores)."""
+    try:
+        from zoneinfo import ZoneInfo
+        h = __import__("datetime").datetime.now(ZoneInfo("America/New_York")).hour
+    except Exception:
+        h = 12
+    if idioma == "en":
+        return "Good morning!" if h < 12 else "Good afternoon!" if h < 18 else "Good evening!"
+    return "¡Buenos días!" if h < 12 else "¡Buenas tardes!" if h < 19 else "¡Buenas noches!"
 
 
 def _pregunta_del_dia(idioma: str, minutos: int):
@@ -1309,6 +1321,7 @@ def _enviar_recordatorios() -> None:
         if k is None:
             continue  # todavía no toca
         minutos, texto = _RECORDATORIOS[idioma][k]
+        texto = texto.replace("{saludo}", _saludo(idioma))
         web = _landing(page_id, idioma) if minutos in LANDING_EN_MINUTOS else ""
         enviado = _boton_llamar(page_id, psid, idioma, texto, web)
         if enviado and web:
@@ -1510,7 +1523,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
     if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
         for minutos, txt in _RECORDATORIOS["es"]:
-            _boton_llamar(page_id, psid, "es", txt, _landing(page_id, "es"))
+            _boton_llamar(page_id, psid, "es", txt.replace("{saludo}", _saludo("es")), _landing(page_id, "es"))
             time.sleep(1.5)
             if minutos in _PREGUNTAS["es"]:
                 _preguntar(page_id, psid, *_PREGUNTAS["es"][minutos])
