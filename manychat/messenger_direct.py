@@ -1159,6 +1159,64 @@ _MINUTOS_PERMITIDOS = (30, 90, 22 * 60)
 _RECORDATORIOS = {k: [r for r in v if r[0] in _MINUTOS_PERMITIDOS] for k, v in _RECORDATORIOS.items()}
 N_RECORDATORIOS = len(_RECORDATORIOS["es"])
 
+# 2026-12-10: variantes por ciclo. Cada vez que la persona responde (o toca un botón) se abre una ventana nueva
+# de 24 h y empieza otro ciclo de 3 recordatorios; para que no reciba los mismos textos del día anterior, cada
+# ciclo usa otro juego de textos y de preguntas con botones (se recorren en orden y vuelven a empezar).
+# Cada paso: (texto de la tarjeta, clave de la pregunta en _PREGUNTAS). {saludo} = buenos días/tardes/noches.
+_CICLOS = {
+    "es": [
+        [(_RECORDATORIOS["es"][0][1], 30), (_RECORDATORIOS["es"][1][1], 90), (_RECORDATORIOS["es"][2][1], 22 * 60)],
+        [("📅 No olvides agendar tu cita: con una sola llamada te conectamos con un dentista cerca de ti. "
+          "¡Te esperamos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 150),
+         ("📞 Seguimos aquí para ayudarte a agendar tu cita. Llámanos cuando puedas, ¡quedamos atentos! "
+          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 390),
+         ("{saludo} 😊 Hoy es un buen día para agendar tu cita. Llámanos y te conectamos con un dentista de tu "
+          "zona. Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
+        [("🦷 Tu sonrisa no puede esperar: agenda tu cita con una llamada. ¡Quedamos atentos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 210),
+         ("😊 Te recordamos que la llamada es gratis y en pocos minutos agendas tu cita. Presiona 1 para español y marca tu código postal de 5 dígitos.", 330),
+         ("{saludo} 📞 Pasamos a recordarte tu cita pendiente. Llámanos hoy, ¡estamos para ayudarte! "
+          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
+        [("📞 Agenda hoy tu cita con una sola llamada. ¡Te esperamos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 270),
+         ("⏰ Las líneas están abiertas ahora: es un buen momento para agendar tu cita. Presiona 1 para español y marca tu código postal de 5 dígitos.", 450),
+         ("{saludo} 😊 Recuerda que puedes agendar tu cita hoy mismo con una llamada. ¡Quedamos atentos! "
+          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
+    ],
+    "en": [
+        [(_RECORDATORIOS["en"][0][1], 30), (_RECORDATORIOS["en"][1][1], 90), (_RECORDATORIOS["en"][2][1], 22 * 60)],
+        [("📅 Don't forget to book your appointment: one call and we connect you with a dentist near you. "
+          "We're waiting for you! Have your 5-digit zip code ready.", 150),
+         ("📞 We're still here to help you book your appointment. Call us when you can, we're here for you! "
+          "Have your 5-digit zip code ready.", 390),
+         ("{saludo} 😊 Today is a great day to book your appointment. Call us and we'll connect you with a dentist "
+          "in your area. Have your 5-digit zip code ready.", 22 * 60)],
+        [("🦷 Your smile can't wait: book your appointment with one call. We're looking forward to it! "
+          "Have your 5-digit zip code ready.", 210),
+         ("😊 Just a reminder: the call is free and you can book your appointment in a few minutes. "
+          "Have your 5-digit zip code ready.", 330),
+         ("{saludo} 📞 A quick reminder about your pending appointment. Call us today, we're here to help! "
+          "Have your 5-digit zip code ready.", 22 * 60)],
+        [("📞 Book your appointment today with just one call. We're waiting for you! Have your 5-digit zip code ready.", 270),
+         ("⏰ Our lines are open now: it's a good time to book your appointment. Have your 5-digit zip code ready.", 450),
+         ("{saludo} 😊 Remember you can book your appointment today with one call. We're looking forward to it! "
+          "Have your 5-digit zip code ready.", 22 * 60)],
+    ],
+}
+
+
+def _variante(page_id: str, psid: str, ult: int) -> int:
+    """Número de ciclo de esta persona: sube 1 cada vez que llega un recordatorio de una ventana nueva."""
+    try:
+        with _cfg["get_conn"]() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS fb_ciclos (page_id TEXT, psid TEXT, ventana INTEGER, n INTEGER, "
+                      "PRIMARY KEY (page_id, psid))")
+            f = c.execute("SELECT ventana, n FROM fb_ciclos WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+            n = 0 if not f else (f[1] if f[0] == ult else f[1] + 1)
+            c.execute("INSERT OR REPLACE INTO fb_ciclos VALUES (?,?,?,?)", (page_id, psid, ult, n))
+        return n % len(_CICLOS["es"])
+    except Exception as e:
+        print(f"[messenger] error variante: {type(e).__name__}", flush=True)
+        return 0
+
 
 def _prueba_recordatorio() -> None:
     """Prueba manual: MESSENGER_PRUEBA_NOMBRE="Nombre" manda UNA vez la tarjeta + pregunta con botones del
@@ -1320,7 +1378,9 @@ def _enviar_recordatorios() -> None:
                 default=None)
         if k is None:
             continue  # todavía no toca
-        minutos, texto = _RECORDATORIOS[idioma][k]
+        minutos = _RECORDATORIOS[idioma][k][0]
+        v = _variante(page_id, psid, ult)
+        texto, clave = _CICLOS[idioma][v][k]
         texto = texto.replace("{saludo}", _saludo(idioma))
         web = _landing(page_id, idioma) if minutos in LANDING_EN_MINUTOS else ""
         enviado = _boton_llamar(page_id, psid, idioma, texto, web)
@@ -1329,7 +1389,8 @@ def _enviar_recordatorios() -> None:
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
-            pregunta = _pregunta_del_dia(idioma, minutos)
+            _metrica(page_id, f"ciclo_{v + 1}")
+            pregunta = _pregunta_del_dia(idioma, clave)
             if pregunta:
                 time.sleep(2)
                 if _preguntar(page_id, psid, *pregunta):
