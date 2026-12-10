@@ -999,6 +999,37 @@ _PREGUNTAS = {
 }
 
 
+# Viernes y sábado: el fin de semana hay menos clínicas (sábado 9–3 PM ET, domingo cerrado), así que no se ofrece
+# «mañana»: se empuja a llamar hoy. «Mañana temprano» el viernes deja solo el recordatorio del sábado en la mañana.
+_PREGUNTAS_FINDE = {
+    4: {"es": {330: ("¿A qué hora te queda mejor llamar hoy? 📞", ["📞 Ahora", "⏰ En un rato", "📅 Mañana temprano"]),
+               450: ("¿Puedes llamarnos hoy? 📞 El fin de semana hay menos clínicas disponibles.",
+                     ["📞 Llamo ahora", "⏰ Hoy más tarde", "📅 Mañana temprano"])},
+        "en": {330: ("What time works best for you to call today? 📞", ["📞 Now", "⏰ In a bit", "📅 Tomorrow AM"]),
+               450: ("Can you call us today? 📞 There are fewer clinics available on the weekend.",
+                     ["📞 I'll call now", "⏰ Later today", "📅 Tomorrow AM"])}},
+    5: {"es": {330: ("Hoy sábado atienden hasta las 3 PM (hora del Este) 📞 ¿Llamas antes?",
+                     ["📞 Llamo ahora", "⏰ En un rato"]),
+               450: ("Hoy sábado atienden hasta las 3 PM (hora del Este) 📞 ¿Llamas antes?",
+                     ["📞 Llamo ahora", "⏰ En un rato"])},
+        "en": {330: ("Today (Saturday) clinics answer until 3 PM Eastern 📞 Can you call before then?",
+                     ["📞 I'll call now", "⏰ In a bit"]),
+               450: ("Today (Saturday) clinics answer until 3 PM Eastern 📞 Can you call before then?",
+                     ["📞 I'll call now", "⏰ In a bit"])}},
+}
+
+
+def _pregunta_del_dia(idioma: str, minutos: int):
+    """Pregunta con botones para este recordatorio, ajustada al día (hora del Este)."""
+    try:
+        from zoneinfo import ZoneInfo
+        dia = __import__("datetime").datetime.now(ZoneInfo("America/New_York")).weekday()
+    except Exception:
+        dia = -1
+    return (_PREGUNTAS_FINDE.get(dia, {}).get(idioma, {}).get(minutos)
+            or _PREGUNTAS[idioma].get(minutos))
+
+
 def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
     """Tarjeta con botones de opción (como el del teléfono, máx. 3). Al tocar uno, Messenger lo muestra como
     mensaje de la persona y nos llega como postback (cuenta como respuesta: reabre las 24 h)."""
@@ -1279,7 +1310,7 @@ def _enviar_recordatorios() -> None:
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
-            pregunta = _PREGUNTAS[idioma].get(minutos)
+            pregunta = _pregunta_del_dia(idioma, minutos)
             if pregunta:
                 time.sleep(2)
                 if _preguntar(page_id, psid, *pregunta):

@@ -149,6 +149,7 @@ REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own 
 - "¿A qué hora te queda mejor llamar?" → Ahora: perfect, call now. Más tarde: fine, remind them the lines are open during business hours. Mañana: confirm you'll write tomorrow.
 - "¿Qué pasó cuando llamaste?" → No contestaron / Se cortó: follow the NOBODY ANSWERED rules below. Aún no llamo: invite them to call now.
 - "¿Te gustaría que te recuerde mañana?" → "Sí, recuérdame": confirm in one sentence that you'll write tomorrow. "Llamo ahora": great, call now (press-1 and zip reminders). "Hoy más tarde": perfect, remind them the lines are open during business hours and that you'll check in with them later today.
+- Friday/Saturday versions ("¿Puedes llamarnos hoy? El fin de semana hay menos clínicas", "Hoy sábado atienden hasta las 3 PM"): "Llamo ahora"/"Ahora" → call now. "Hoy más tarde"/"En un rato" → fine, remind them to call today before closing (Saturday until 3 PM Eastern). "Mañana temprano" (Friday) → confirm you'll write Saturday morning and that Saturday clinics answer until 3 PM Eastern. Never promise to write on Sunday (closed).
 - "¿Sigues buscando dentista?" → Sí: send them to call. Ya encontré: congratulate them and say goodbye warmly (no call push).
 - If they say they already found a dentist or don't need it: thank them warmly and don't push.
 
@@ -1327,7 +1328,7 @@ def responder(req: ChatRequest) -> dict:
         "solo_manana":  bool(last_assistant_msg and (
             (re.search(r"recuerde ma[nñ]ana|remind you tomorrow", last_assistant_msg, re.I)
              and re.match(r"[\W_]*(s[ií]|si+|ok|okay|dale|claro|por favor|yes|yeah|sure|please)\b", norm, re.I))
-            or (re.search(r"mejor llamar|best for you to call", last_assistant_msg, re.I)
+            or (re.search(r"mejor llamar|best for you to call|llamarnos hoy|call us today", last_assistant_msg, re.I)
                 and re.match(r"[\W_]*(ma[nñ]ana|tomorrow)\b", norm, re.I)))),
         # Dijo que ya no lo necesita: se cortan los recordatorios.
         "sin_interes":  bool(last_assistant_msg and re.search(r"botones:", last_assistant_msg)
