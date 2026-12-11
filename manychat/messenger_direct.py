@@ -72,6 +72,11 @@ def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=
         # Una vez (2026-12-09): el esquema viejo tenía 3 recordatorios; quien ya los recibió todos queda como
         # terminado en el esquema nuevo de 9 (para no mandarle otro "del día siguiente").
         c.execute("CREATE TABLE IF NOT EXISTS fb_sistema (clave TEXT PRIMARY KEY, valor TEXT, ts INTEGER)")
+        # Una vez (2026-12-11): al activar message_echoes, los mensajes automáticos de Meta marcaron ~200 chats como
+        # "de otra app" y el bot dejó de contestarles. Se liberan todos (ManyChat no está en uso).
+        if not c.execute("SELECT 1 FROM fb_sistema WHERE clave='liberar_otra_app_v1'").fetchone():
+            c.execute("UPDATE fb_estado SET otra_app = 0 WHERE otra_app > 0")
+            c.execute("INSERT INTO fb_sistema VALUES ('liberar_otra_app_v1', '2026-12-11', ?)", (int(time.time()),))
         if not c.execute("SELECT 1 FROM fb_sistema WHERE clave='recordatorios_v2'").fetchone():
             c.execute("UPDATE fb_estado SET recordatorios = ? WHERE recordatorios >= 3", (N_RECORDATORIOS,))
             c.execute("INSERT INTO fb_sistema VALUES ('recordatorios_v2', '2026-12-09', ?)", (int(time.time()),))
@@ -544,10 +549,15 @@ _ultimo_mid: dict = {}
 NUESTRA_APP = os.environ.get("META_APP_ID") or "1147303537768031"
 
 
+# Solo ManyChat puede quedarse con un chat. Los ecos de cualquier otra app (p. ej. los mensajes automáticos de Meta,
+# app 263902037430900: saludo/FAQ/seguimiento de la plantilla del anuncio) se ignoran: nuestra app tiene prioridad.
+APP_MANYCHAT = "532160876956612"
+
+
 def _eco(page_id: str, ev: dict, msg: dict) -> None:
-    """Si otra app (ManyChat) le escribió a esta persona, ese chat sigue siendo suyo: no respondemos encima."""
+    """Si ManyChat le escribió a esta persona, ese chat sigue siendo suyo: no respondemos encima."""
     app = str(msg.get("app_id") or "")
-    if not app or app == NUESTRA_APP:
+    if app != APP_MANYCHAT:
         return
     psid = str((ev.get("recipient") or {}).get("id", ""))
     if not psid:
