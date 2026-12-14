@@ -630,6 +630,11 @@ def normalize_text(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
 
 
+# La respuesta invita a llamar: solo entonces va el botón con el número (2026-12-14, Edwar: no pegar el botón
+# en "ok, no hay problema" ni en despedidas).
+INVITA_LLAMAR_RE = re.compile(r"(\bcall|\bring us|\bdial|tap the button|ll[aá]m|\bmarca|bot[oó]n)", re.IGNORECASE)
+
+
 def is_opt_out(text: str, plomeria: bool = False) -> bool:
     normalized = normalize_text(text)
     if plomeria:
@@ -1413,6 +1418,7 @@ def responder(req: ChatRequest) -> dict:
         "abierto":      is_business_hours(nicho=nicho),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
         "boton":        not sin_boton,
+        "invita_llamar": bool(INVITA_LLAMAR_RE.search(reply or "")),
         "motivo_sin_boton": ("fuera_de_servicio" if fuera_de_servicio else "pidiendo_zip" if pidiendo_zip
                              else "ya_resuelto" if ya_resuelto else ""),
     }

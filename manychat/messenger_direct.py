@@ -1760,8 +1760,11 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         _metrica(page_id, f"sin_boton_{res.get('motivo_sin_boton') or 'otro'}")
         print(f"[messenger] {quien}: sin botón ni recordatorios ({res.get('motivo_sin_boton')})", flush=True)
     elif ok and res.get("action") == "respond":
-        if res.get("abierto", True):
+        if res.get("abierto", True) and res.get("invita_llamar", True):
             _programar_tarjeta(page_id, psid, idioma)
+        elif res.get("abierto", True):
+            # La respuesta no invita a llamar (despedida, "no hay problema", una aclaración): sin botón esta vez.
+            _metrica(page_id, "sin_boton_no_invita")
         else:
             # Fuera de horario: sin botón de llamar; le escribimos al abrir (si sigue dentro de las 24 h de Meta)
             # salvo que haya dicho que no quiere el aviso.
