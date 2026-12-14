@@ -300,6 +300,15 @@ OPT_OUT_PHRASES = [
     "marica", "marico", "maricon",
     "gilipollas",
     "que se jodan", "jodan",
+    # Inglés (2026-12-14: en Emma Taylor el bot insistía con "not interested", "leave me alone", "I report you")
+    "not interested", "no interest", "remove me", "remove from your", "take me off", "delete my",
+    "stop messaging", "stop texting", "stop contacting", "stop sending", "stop writing", "quit messaging",
+    "dont message", "don't message", "do not message", "dont contact", "don't contact", "do not contact",
+    "dont text", "don't text", "dont write", "don't write",
+    "leave me alone", "leave me be", "go away", "report you", "reporting you", "i reported", "block you",
+    "blocking you", "this is spam", "it's spam", "this is a scam", "you're a scam", "youre a scam",
+    "wrong person", "by mistake", "by accident", "bumped the button", "pressed the button by",
+    "fuck", "f*ck", "wtf", "bullshit", "piss off",
 ]
 
 ZIP_REGEX          = re.compile(r'\b\d{5}\b')
@@ -621,8 +630,13 @@ def normalize_text(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
 
 
-def is_opt_out(text: str) -> bool:
+def is_opt_out(text: str, plomeria: bool = False) -> bool:
     normalized = normalize_text(text)
+    if plomeria:
+        # En plomería "stop" es parte del problema ("stop the leak", "won't stop running"): solo cuenta solo.
+        if re.fullmatch(r"\W*stop\W*", normalized):
+            return True
+        return any(phrase in normalized for phrase in OPT_OUT_PHRASES if phrase != "stop")
     return any(phrase in normalized for phrase in OPT_OUT_PHRASES)
 
 
@@ -1067,7 +1081,7 @@ def responder(req: ChatRequest) -> dict:
     es_pl = plumbing.nicho_de_subscriber(req.subscriber_id) == plumbing.NICHO_PLUMBING
 
     # ── Opt-out / enojo ───────────────────────────────────────────────────────
-    if is_opt_out(text):
+    if is_opt_out(text, plomeria=es_pl):
         save_message(req.subscriber_id, "user", text)
         return {"response": "", "action": "pause", "detected_zip": ""}
 
