@@ -688,6 +688,12 @@ BUSINESS_HOURS = {
     5: (9, 15),  # Saturday
     # Sunday: closed
 }
+# Plomería (Lead Smart, confirmado 2026-12-14): L-V 7-19, S 10-16, D 10-14, hora del Este.
+PLUMBING_HOURS = {0: (7, 19), 1: (7, 19), 2: (7, 19), 3: (7, 19), 4: (7, 19), 5: (10, 16), 6: (10, 14)}
+
+
+def _horario(nicho: str = "dental") -> dict:
+    return PLUMBING_HOURS if nicho == "plumbing" else BUSINESS_HOURS
 
 # Cierre de Thanksgiving 2026; las clínicas vuelven el lunes 30 a las 09:00 ET.
 # Acotado a este año: no altera el horario recurrente ni requiere otro despliegue.
@@ -706,13 +712,28 @@ def aviso_feriado(lang: str = "es", now: datetime | None = None) -> str:
             "Volvemos a atender el lunes 30 de noviembre a las 9:00 a. m., hora del Este.")
 
 
-DAY_NAMES_ES = {0: "lunes", 1: "martes", 2: "miércoles", 3: "jueves", 4: "viernes", 5: "sábado"}
-DAY_NAMES_EN = {0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday", 4: "Friday", 5: "Saturday"}
+DAY_NAMES_ES = {0: "lunes", 1: "martes", 2: "miércoles", 3: "jueves", 4: "viernes", 5: "sábado", 6: "domingo"}
+DAY_NAMES_EN = {0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday", 4: "Friday", 5: "Saturday", 6: "Sunday"}
 
 
-def get_next_open_label(lang: str = "es") -> str:
+def _hora_label(h: int) -> str:
+    return f"{(h - 1) % 12 + 1}:00 {'AM' if h < 12 else 'PM'}"
+
+
+def get_next_open_label(lang: str = "es", nicho: str = "dental") -> str:
     """Returns 'hoy a las 9:00 AM' / 'mañana…' / 'el lunes…' in the right language."""
     now = datetime.now(BUSINESS_TZ)
+    if nicho == "plumbing":
+        horas = PLUMBING_HOURS
+        hoy = horas.get(now.weekday())
+        if hoy and now.hour < hoy[0]:
+            return f"today at {_hora_label(hoy[0])} Eastern time"
+        for delta in range(1, 8):
+            d = (now + timedelta(days=delta)).weekday()
+            if horas.get(d):
+                cuando = "tomorrow" if delta == 1 else f"on {DAY_NAMES_EN[d]}"
+                return f"{cuando} at {_hora_label(horas[d][0])} Eastern time"
+        return "soon"
     if aviso_feriado(lang, now):
         return ("on Monday, November 30, at 9:00 a.m. Eastern time" if lang == "en"
                 else "el lunes 30 de noviembre a las 9:00 a. m., hora del Este")
@@ -731,11 +752,11 @@ def get_next_open_label(lang: str = "es") -> str:
     return "pronto" if lang != "en" else "soon"
 
 
-def is_business_hours(now: datetime | None = None) -> bool:
+def is_business_hours(now: datetime | None = None, nicho: str = "dental") -> bool:
     now = datetime.now(BUSINESS_TZ) if now is None else now.astimezone(BUSINESS_TZ)
-    if aviso_feriado(now=now):
+    if nicho != "plumbing" and aviso_feriado(now=now):
         return False
-    hours = BUSINESS_HOURS.get(now.weekday())
+    hours = _horario(nicho).get(now.weekday())
     if not hours:
         return False
     return hours[0] <= now.hour < hours[1]
@@ -1204,13 +1225,15 @@ def responder(req: ChatRequest) -> dict:
             f"Rephrase completely — different angle, different words, same goal."
         )
 
-    if is_business_hours() and es_pl:
+    nicho = "plumbing" if es_pl else "dental"
+    if es_pl and is_business_hours(nicho=nicho):
         context_parts.append(
-            "AVAILABILITY: We are currently OPEN right now (hours: Mon-Fri 9AM-6PM EST, Sat 9AM-3PM EST). If the user "
+            "AVAILABILITY: We are currently OPEN right now (hours: Mon-Fri 7AM-7PM, Sat 10AM-4PM, Sun 10AM-2PM "
+            "Eastern time). If the user "
             "asks whether you are available, answer YES warmly and invite them to call so we connect them with a local "
             "plumber. Never promise same-day service or arrival times."
         )
-    elif is_business_hours():
+    elif not es_pl and is_business_hours():
         context_parts.append(
             "AVAILABILITY: We are currently OPEN and available right now (hours: Mon-Fri 9AM-6PM EST, Sat 9AM-3PM EST). "
             "If the user asks whether you are available, open, or working today — answer YES directly and warmly, then invite them to call. "
@@ -1218,8 +1241,8 @@ def responder(req: ChatRequest) -> dict:
             "Example (EN): 'Yes, we are available right now. Give us a call and we'll connect you with a dentist in your area.'"
         )
 
-    if not is_business_hours():
-        next_open = get_next_open_label(final_lang)
+    if not is_business_hours(nicho=nicho):
+        next_open = get_next_open_label(final_lang, nicho)
         if final_lang == "en":
             oot_msg = (
                 f"There are no agents available right now. "
@@ -1373,7 +1396,7 @@ def responder(req: ChatRequest) -> dict:
         "language_source": _lang_source,
         "idioma_real":  idioma_real,  # idioma en que escribió la persona (plomería contesta siempre en inglés)
         "nicho":        "plumbing" if es_pl else "dental",
-        "abierto":      is_business_hours(),
+        "abierto":      is_business_hours(nicho=nicho),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
         "boton":        not sin_boton,
         "motivo_sin_boton": ("fuera_de_servicio" if fuera_de_servicio else "pidiendo_zip" if pidiendo_zip

@@ -52,6 +52,19 @@ GRAPH = f"https://graph.facebook.com/{os.environ.get('META_API_VERSION') or 'v25
 _cfg: dict = {}
 
 
+def _abierto(page_id: str = "") -> bool:
+    """¿Está abierto el horario del nicho de esta página? (plomería tiene su propio horario)"""
+    nicho = plumbing.nicho_de_pagina(page_id) if page_id else "dental"
+    try:
+        return _cfg["abierto"](nicho=nicho)
+    except TypeError:
+        return _cfg["abierto"]()
+
+
+def _algo_abierto() -> bool:
+    return _abierto("") or any(_abierto(p) for p in PAGINAS if _es_plumbing(p))
+
+
 def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=None, proxima_apertura=None,
                aviso_feriado=None, es_baja=None, sin_respuesta=None) -> None:
     _cfg.update(responder=responder, chat_request=chat_request, get_conn=get_conn,
@@ -809,7 +822,7 @@ def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
         return  # solo comentarios de primer nivel (igual que ManyChat)
     if not forzar and not _registrar(f"c:{cid}", page_id, str(autor.get("id") or cid)):
         return  # Meta reenvió el mismo comentario
-    if not forzar and _modo_comentarios(page_id) == "responder" and not _cfg["abierto"]():
+    if not forzar and _modo_comentarios(page_id) == "responder" and not _abierto(page_id):
         with _cfg["get_conn"]() as c:
             c.execute("CREATE TABLE IF NOT EXISTS fb_cola_coment (cid TEXT PRIMARY KEY, page_id TEXT, v TEXT, ts INTEGER)")
             c.execute("INSERT OR IGNORE INTO fb_cola_coment VALUES (?,?,?,?)", (cid, page_id, json.dumps(v), int(time.time())))
@@ -1323,7 +1336,7 @@ def _avisar_apertura() -> None:
                              AND ult_usuario > ?""", (ahora - 23 * 3600 - 1800,)).fetchall()
         c.execute("UPDATE fb_estado SET avisar = 0 WHERE avisar = 1 AND ult_usuario <= ?", (ahora - 23 * 3600 - 1800,))
     for page_id, psid, idioma in filas:
-        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid):
+        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
             continue
         aviso = _txt(page_id, "AVISO_APERTURA")
         idioma = idioma if idioma in aviso else "es"
@@ -1344,11 +1357,14 @@ def _atender_cola() -> None:
     with _cfg["get_conn"]() as c:
         c.execute("CREATE TABLE IF NOT EXISTS fb_cola (page_id TEXT, psid TEXT, texto TEXT, ts INTEGER)")
         c.execute("CREATE TABLE IF NOT EXISTS fb_cola_coment (cid TEXT PRIMARY KEY, page_id TEXT, v TEXT, ts INTEGER)")
-        filas = c.execute("SELECT page_id, psid, GROUP_CONCAT(texto, '\n'), MAX(ts) FROM fb_cola "
-                          "GROUP BY page_id, psid").fetchall()
-        c.execute("DELETE FROM fb_cola")
-        comentarios = c.execute("SELECT cid, page_id, v, ts FROM fb_cola_coment").fetchall()
-        c.execute("DELETE FROM fb_cola_coment")
+        filas = [f for f in c.execute("SELECT page_id, psid, GROUP_CONCAT(texto, '\n'), MAX(ts) FROM fb_cola "
+                                      "GROUP BY page_id, psid").fetchall() if _abierto(f[0])]
+        for f in filas:  # solo se saca de la cola lo de páginas cuyo horario ya abrió
+            c.execute("DELETE FROM fb_cola WHERE page_id = ? AND psid = ?", (f[0], f[1]))
+        comentarios = [f for f in c.execute("SELECT cid, page_id, v, ts FROM fb_cola_coment").fetchall()
+                       if _abierto(f[1])]
+        for f in comentarios:
+            c.execute("DELETE FROM fb_cola_coment WHERE cid = ?", (f[0],))
     for page_id, psid, texto, ts in filas:
         quien = hashlib.sha256(psid.encode()).hexdigest()[:8]
         if ahora - ts < 23 * 3600 + 1800:
@@ -1380,6 +1396,8 @@ def _enviar_reintentos(ahora: int) -> None:
         filas = c.execute("""SELECT page_id, psid, idioma, ult_usuario FROM fb_estado
                              WHERE pausado = 0 AND reintento > 0 AND reintento <= ?""", (ahora,)).fetchall()
     for page_id, psid, idioma, ult in filas:
+        if not _abierto(page_id):
+            continue  # su horario aún no abre: se intenta en la próxima vuelta
         dentro = ahora - (ult or 0) < 23 * 3600 + 1800
         enviado = False
         if dentro and _modo(page_id) == "responder" and not _otra_app_reciente(page_id, psid):
@@ -1396,8 +1414,8 @@ def _enviar_reintentos(ahora: int) -> None:
 
 
 def _enviar_recordatorios() -> None:
-    if not _cfg["abierto"]():
-        return  # fuera de horario no se manda nada
+    if not _algo_abierto():
+        return  # fuera de horario no se manda nada (cada página se revisa con el horario de su nicho)
     _avisar_apertura()  # quienes quedaron marcados con la versión anterior
     _atender_cola()
     ahora = int(time.time())
@@ -1408,7 +1426,7 @@ def _enviar_recordatorios() -> None:
                                AND reintento = 0 AND reintento_env < ?""",
                           (ahora - 23 * 3600 - 1800, N_RECORDATORIOS, ahora - 50 * 60)).fetchall()
     for page_id, psid, n, ult, idioma in filas:
-        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid):
+        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
             continue
         recs, ciclos = _txt(page_id, "RECORDATORIOS"), _txt(page_id, "CICLOS")
         idioma = idioma if idioma in recs else "es"
@@ -1639,7 +1657,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     with _cfg["get_conn"]() as c:
         fila = c.execute("SELECT pausado, avisado FROM fb_estado WHERE page_id=? AND psid=?",
                          (page_id, psid)).fetchone()
-    if not (fila and fila[0]) and _cfg["abierto"]() and _flujo_cierre(page_id, psid, texto):
+    if not (fila and fila[0]) and _abierto(page_id) and _flujo_cierre(page_id, psid, texto):
         return
     if _BORRAR.search(texto or ""):
         sid = f"fb:{page_id}:{psid}"
@@ -1671,7 +1689,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     if fila and fila[0] and (fila[0] == 1 or time.time() - fila[0] < 24 * 3600):
         print(f"[messenger] {quien}: conversación pausada, no respondo", flush=True)
         return  # pidió que no le escriban
-    if not forzar and not _cfg["abierto"]():
+    if not forzar and not _abierto(page_id):
         feriado = bool(_cfg.get("aviso_feriado", lambda: "")())
         if feriado and _cfg["es_baja"](texto):
             with _cfg["get_conn"]() as c:

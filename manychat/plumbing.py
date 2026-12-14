@@ -188,9 +188,13 @@ _PREG_FINDE = {
     4: {330: ("What time works best for you to call today? 📞", ["📞 Now", "⏰ In a bit", "📅 Tomorrow AM"]),
         450: ("Can you call us today? 📞 Our lines have shorter hours on the weekend.",
               ["📞 I'll call now", "⏰ Later today", "📅 Tomorrow AM"])},
-    5: {330: ("Today (Saturday) our lines are open until 3 PM Eastern 📞 Can you call before then?",
+    5: {330: ("Today (Saturday) our lines are open until 4 PM Eastern 📞 Can you call before then?",
               ["📞 I'll call now", "⏰ In a bit"]),
-        450: ("Today (Saturday) our lines are open until 3 PM Eastern 📞 Can you call before then?",
+        450: ("Today (Saturday) our lines are open until 4 PM Eastern 📞 Can you call before then?",
+              ["📞 I'll call now", "⏰ In a bit"])},
+    6: {330: ("Today (Sunday) our lines are open until 2 PM Eastern 📞 Can you call before then?",
+              ["📞 I'll call now", "⏰ In a bit"]),
+        450: ("Today (Sunday) our lines are open until 2 PM Eastern 📞 Can you call before then?",
               ["📞 I'll call now", "⏰ In a bit"])},
 }
 _CIERRE = {
