@@ -40,6 +40,11 @@ import time
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+
+try:
+    from manychat import plumbing  # nicho plomería por página (MESSENGER_NICHO)
+except ImportError:
+    import plumbing
 from fastapi.responses import PlainTextResponse
 
 router = APIRouter()
@@ -154,8 +159,17 @@ def _tokens_desde_usuario() -> None:
 
 
 # ── Limpieza de etiquetas de la bandeja (inventario y borrado SOLO con lista aprobada por Edwar) ──
-ETIQUETAS_NUESTRAS = {"Sugerir zip", "Pide humano", "Fuera de horario", "Medicaid", "Fuera de USA", "Urgencia / dolor", "Alto valor",
-                      "Español", "Inglés", "No conecta"}
+ETIQUETAS_DENTAL = {"Sugerir zip", "Pide humano", "Fuera de horario", "Medicaid", "Fuera de USA", "Urgencia / dolor",
+                    "Alto valor", "Español", "Inglés", "No conecta"}
+ETIQUETAS_NUESTRAS = ETIQUETAS_DENTAL | plumbing.ETIQUETAS
+
+
+def _es_plumbing(page_id: str) -> bool:
+    return plumbing.nicho_de_pagina(page_id) == plumbing.NICHO_PLUMBING
+
+
+def _etiquetas_base(page_id: str) -> set:
+    return plumbing.ETIQUETAS if _es_plumbing(page_id) else ETIQUETAS_DENTAL
 
 
 def _etiquetas_de(page_id: str) -> list[dict]:
@@ -190,11 +204,11 @@ def _crear_etiquetas_base() -> None:
                 c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetas_dup (page_id TEXT, nombre TEXT, copias INTEGER, "
                           "ts INTEGER, PRIMARY KEY (page_id, nombre))")
                 c.execute("DELETE FROM fb_etiquetas_dup WHERE page_id=?", (pid,))
-                for et in ETIQUETAS_NUESTRAS:
+                for et in _etiquetas_base(pid):
                     if copias.get(et, 0) > 1:
                         c.execute("INSERT INTO fb_etiquetas_dup VALUES (?,?,?,?)", (pid, et, copias[et], int(time.time())))
             creadas, fallas = 0, []
-            for et in sorted(ETIQUETAS_NUESTRAS):
+            for et in sorted(_etiquetas_base(pid)):
                 eid = existentes.get(et)
                 if not eid:
                     r = requests.post(f"{GRAPH}/me/custom_labels", params={"access_token": token}, timeout=20,
@@ -209,7 +223,7 @@ def _crear_etiquetas_base() -> None:
                     c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetas (page_id TEXT, nombre TEXT, id TEXT, "
                               "PRIMARY KEY (page_id, nombre))")
                     c.execute("INSERT OR REPLACE INTO fb_etiquetas VALUES (?,?,?)", (pid, et, str(eid)))
-            print(f"[messenger] etiquetas base {nombre}: {len(ETIQUETAS_NUESTRAS) - len(fallas)} listas "
+            print(f"[messenger] etiquetas base {nombre}: {len(_etiquetas_base(pid)) - len(fallas)} listas "
                   f"({creadas} nuevas){' · fallas: ' + ' | '.join(fallas) if fallas else ''}", flush=True)
         except Exception as e:
             print(f"[messenger] etiquetas base {nombre}: {type(e).__name__}", flush=True)
@@ -296,8 +310,9 @@ def _rescate_zip() -> None:
         if any(_cfg["sin_respuesta"](t or "") for t in textos):
             cuenta["falla_real"] += 1  # de verdad dijo que no le contestaron: eso lo resuelve un MB
             continue
-        idioma = idioma if idioma in _RESCATE else "es"
-        if not _enviar(pid, psid, _RESCATE[idioma]):
+        rescate = _txt(pid, "RESCATE")
+        idioma = idioma if idioma in rescate else "es"
+        if not _enviar(pid, psid, rescate[idioma]):
             cuenta["error"] += 1
             continue
         with _cfg["get_conn"]() as c:
@@ -712,7 +727,7 @@ def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: st
         return False
     token = _token(page_id)
     titulo = f"({tel[2:5]}) {tel[5:8]}-{tel[8:]}"
-    cuerpo = texto or (TARJETA_ES if idioma == "es" else TARJETA_EN)
+    cuerpo = texto or _txt(page_id, "TARJETA").get(idioma) or TARJETA_EN
     try:
         r = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
             "recipient": {"id": psid}, "messaging_type": "RESPONSE",
@@ -808,6 +823,8 @@ def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
     except Exception:
         pass
     idioma = idioma if idioma in ("en", "es") else "es"
+    if _es_plumbing(page_id):
+        idioma = "en"  # Lead Smart: solo inglés
     modo = _modo_comentarios(page_id)
     print(f"[messenger] comentario en página {page_id} ({idioma}) · modo {modo}", flush=True)
     if modo != "responder":
@@ -819,12 +836,12 @@ def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
         return
     visible = f"({tel[2:5]}) {tel[5:8]}-{tel[8:]}"
     import random
-    publico = f"{random.choice(_COMENTARIOS[idioma])}\n{visible}"
+    publico = f"{random.choice(_txt(page_id, 'COMENTARIOS')[idioma])}\n{visible}"
     r1 = requests.post(f"{GRAPH}/{cid}/comments", params={"access_token": token}, timeout=15,
                        data={"message": publico})
     r2 = requests.post(f"{GRAPH}/{cid}/likes", params={"access_token": token}, timeout=15)
     nombre = str(autor.get("name") or "").split(" ")[0]
-    saludo = (f"Hola {nombre}, ¡podemos ayudarte! 📞" if idioma == "es" else f"Hi {nombre}, we can help! 📞").replace("  ", " ")
+    saludo = _txt(page_id, "SALUDO_COMENTARIO")[idioma].replace("{nombre}", nombre).replace("  ", " ")
     r3 = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
         "recipient": {"comment_id": cid}, "message": {"attachment": {"type": "template", "payload": {
             "template_type": "button", "text": saludo,
@@ -843,6 +860,7 @@ PAGINAS = {
     "198222373382362": "Dental Smile Clinic", "206710499198387": "Dr. Dentista Marina Wilson",
     "220499631147731": "PerfectSmile", "231985673330880": "Dental Care Professionals",
     "100806385416210": "Dentista Latino",
+    "179423218588823": "Emma Taylor (Plumbing)",  # Lead Smart · plomería (MESSENGER_NICHO)
 }
 ETIQUETAS_MANUALES = ("Sugerir zip", "Pide humano", "Fuera de horario")
 # Páginas sin nadie del equipo atendiendo: la IA responde todo, nunca pasa el chat a un humano ni se aparta por
@@ -1041,15 +1059,15 @@ def _saludo(idioma: str) -> str:
     return "¡Buenos días!" if h < 12 else "¡Buenas tardes!" if h < 19 else "¡Buenas noches!"
 
 
-def _pregunta_del_dia(idioma: str, minutos: int):
+def _pregunta_del_dia(idioma: str, minutos: int, page_id: str = ""):
     """Pregunta con botones para este recordatorio, ajustada al día (hora del Este)."""
     try:
         from zoneinfo import ZoneInfo
         dia = __import__("datetime").datetime.now(ZoneInfo("America/New_York")).weekday()
     except Exception:
         dia = -1
-    return (_PREGUNTAS_FINDE.get(dia, {}).get(idioma, {}).get(minutos)
-            or _PREGUNTAS[idioma].get(minutos))
+    return (_txt(page_id, "PREGUNTAS_FINDE").get(dia, {}).get(idioma, {}).get(minutos)
+            or _txt(page_id, "PREGUNTAS")[idioma].get(minutos))
 
 
 def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
@@ -1116,9 +1134,9 @@ def _estado_boton(page_id: str, psid: str, idioma: str, recordatorios: int) -> N
 def _flujo_cierre(page_id: str, psid: str, texto: str) -> bool:
     """Respuestas fijas a los botones del cierre. Devuelve True si el mensaje era uno de esos botones."""
     t = _texto_boton(texto)
-    for idioma, c in _CIERRE.items():
+    for idioma, c in _txt(page_id, "CIERRE").items():
         cita, exp = [_texto_boton(o) for o in c["cita_q"][1]], [_texto_boton(o) for o in c["exp_q"][1]]
-        encontro = {"es": "ya encontré", "en": "found one already"}[idioma]
+        encontro = _txt(page_id, "ENCONTRO")[idioma]
         sid = f"fb:{page_id}:{psid}"
         if t not in (encontro, *cita, *exp):
             continue
@@ -1213,6 +1231,18 @@ _CICLOS = {
 }
 
 
+def _txt(page_id: str, nombre: str) -> dict:
+    """Textos del nicho de la página: plomería (Emma Taylor) o dental (el resto)."""
+    if _es_plumbing(page_id):
+        return plumbing.MSG[nombre]
+    return {"TARJETA": {"es": TARJETA_ES, "en": TARJETA_EN}, "RECORDATORIOS": _RECORDATORIOS, "CICLOS": _CICLOS,
+            "PREGUNTAS": _PREGUNTAS, "PREGUNTAS_FINDE": _PREGUNTAS_FINDE, "CIERRE": _CIERRE,
+            "ENCONTRO": {"es": "ya encontré", "en": "found one already"}, "REINTENTO": _REINTENTO,
+            "RESCATE": _RESCATE, "AVISO_APERTURA": _AVISO_APERTURA, "COMENTARIOS": _COMENTARIOS,
+            "SALUDO_COMENTARIO": {"es": "Hola {nombre}, ¡podemos ayudarte! 📞",
+                                  "en": "Hi {nombre}, we can help! 📞"}}[nombre]
+
+
 def _variante(page_id: str, psid: str, ult: int) -> int:
     """Número de ciclo de esta persona: sube 1 cada vez que llega un recordatorio de una ventana nueva."""
     try:
@@ -1248,11 +1278,11 @@ def _prueba_recordatorio() -> None:
         except Exception:
             continue
         if nombre in n:
-            idioma = idioma if idioma in _RECORDATORIOS else "es"
-            minutos, texto = _RECORDATORIOS[idioma][1]
+            idioma = idioma if idioma in _txt(page_id, "RECORDATORIOS") else "es"
+            minutos, texto = _txt(page_id, "RECORDATORIOS")[idioma][1]
             ok = _boton_llamar(page_id, psid, idioma, texto)
             time.sleep(2)
-            ok2 = _preguntar(page_id, psid, *_PREGUNTAS[idioma][minutos])
+            ok2 = _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS")[idioma][minutos])
             print(f"[messenger] PRUEBA recordatorio a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
                   f"(página {page_id}): tarjeta={ok} botones={ok2}", flush=True)
             with _cfg["get_conn"]() as c:
@@ -1295,8 +1325,9 @@ def _avisar_apertura() -> None:
     for page_id, psid, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid):
             continue
-        idioma = idioma if idioma in _AVISO_APERTURA else "es"
-        enviado = _boton_llamar(page_id, psid, idioma, _AVISO_APERTURA[idioma])
+        aviso = _txt(page_id, "AVISO_APERTURA")
+        idioma = idioma if idioma in aviso else "es"
+        enviado = _boton_llamar(page_id, psid, idioma, aviso[idioma])
         with _cfg["get_conn"]() as c:
             # el aviso de apertura reemplaza al recordatorio de 30 min (queda solo el de 22 h)
             c.execute("UPDATE fb_estado SET avisar = 0, recordatorios = MAX(recordatorios, 1), tarjeta = ? "
@@ -1352,11 +1383,12 @@ def _enviar_reintentos(ahora: int) -> None:
         dentro = ahora - (ult or 0) < 23 * 3600 + 1800
         enviado = False
         if dentro and _modo(page_id) == "responder" and not _otra_app_reciente(page_id, psid):
-            idioma = idioma if idioma in _REINTENTO else "es"
-            enviado = _boton_llamar(page_id, psid, idioma, _REINTENTO[idioma])
+            reintento = _txt(page_id, "REINTENTO")
+            idioma = idioma if idioma in reintento else "es"
+            enviado = _boton_llamar(page_id, psid, idioma, reintento[idioma])
             _metrica(page_id, "reintentos" if enviado else _fallo(page_id, psid))
             if enviado:
-                _historial(page_id, psid, _REINTENTO[idioma])
+                _historial(page_id, psid, reintento[idioma])
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET reintento = 0, reintento_env = ? WHERE page_id = ? AND psid = ?",
                       (ahora if enviado else 0, page_id, psid))
@@ -1378,19 +1410,20 @@ def _enviar_recordatorios() -> None:
     for page_id, psid, n, ult, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid):
             continue
-        idioma = idioma if idioma in _RECORDATORIOS else "es"
+        recs, ciclos = _txt(page_id, "RECORDATORIOS"), _txt(page_id, "CICLOS")
+        idioma = idioma if idioma in recs else "es"
         pasados = ahora - ult
         if pasados > 23 * 3600 + 1800:
             continue  # ya se cerró la ventana de 24 h de Meta
         # El paso más avanzado que ya toca (si un paso se saltó por estar fuera de horario, se manda solo el
         # último que corresponde, nunca dos recordatorios seguidos).
-        k = max((i for i, (minutos, _) in enumerate(_RECORDATORIOS[idioma]) if i >= n and pasados >= minutos * 60),
+        k = max((i for i, (minutos, _) in enumerate(recs[idioma]) if i >= n and pasados >= minutos * 60),
                 default=None)
         if k is None:
             continue  # todavía no toca
-        minutos = _RECORDATORIOS[idioma][k][0]
+        minutos = recs[idioma][k][0]
         v = _variante(page_id, psid, ult)
-        texto, clave = _CICLOS[idioma][v][k]
+        texto, clave = ciclos[idioma][v % len(ciclos[idioma])][k]
         texto = texto.replace("{saludo}", _saludo(idioma))
         web = _landing(page_id, idioma) if minutos in LANDING_EN_MINUTOS else ""
         enviado = _boton_llamar(page_id, psid, idioma, texto, web)
@@ -1400,7 +1433,7 @@ def _enviar_recordatorios() -> None:
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
             _metrica(page_id, f"ciclo_{v + 1}")
-            pregunta = _pregunta_del_dia(idioma, clave)
+            pregunta = _pregunta_del_dia(idioma, clave, page_id)
             if pregunta:
                 time.sleep(2)
                 if _preguntar(page_id, psid, *pregunta):
@@ -1542,7 +1575,7 @@ ETIQUETAS_IDIOMA = {"es": "Español", "en": "Inglés"}
 
 def _etiqueta_idioma(page_id: str, psid: str, res: dict) -> None:
     """Una sola etiqueta de idioma por chat, y solo cuando el idioma se detectó con seguridad."""
-    lang = res.get("language")
+    lang = res.get("idioma_real") or res.get("language")
     if res.get("language_source") == "default" or lang not in ETIQUETAS_IDIOMA:
         # El mensaje del paciente era ambiguo ("ok", un zip, una foto): usamos el idioma en que contestó la IA.
         det = _cfg.get("detectar_idioma")
@@ -1593,11 +1626,12 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     _no_disp.discard((page_id, psid))  # volvió a escribir: ya se le puede responder
     # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
     if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
-        for minutos, txt in _RECORDATORIOS["es"]:
-            _boton_llamar(page_id, psid, "es", txt.replace("{saludo}", _saludo("es")), _landing(page_id, "es"))
+        lp = "en" if _es_plumbing(page_id) else "es"
+        for minutos, txt in _txt(page_id, "RECORDATORIOS")[lp]:
+            _boton_llamar(page_id, psid, lp, txt.replace("{saludo}", _saludo(lp)), _landing(page_id, lp))
             time.sleep(1.5)
-            if minutos in _PREGUNTAS["es"]:
-                _preguntar(page_id, psid, *_PREGUNTAS["es"][minutos])
+            if minutos in _txt(page_id, "PREGUNTAS")[lp]:
+                _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS")[lp][minutos])
                 time.sleep(1.5)
             break  # solo el primero (los botones solo se ven en el último mensaje)
         print(f"[messenger] PRUEBA BOTONES enviada a {hashlib.sha256(psid.encode()).hexdigest()[:8]}", flush=True)
@@ -1668,6 +1702,8 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         _metrica(page_id, "error_ia")
         return
     idioma = res.get("language") if res.get("language") in ("en", "es") else "es"
+    if _es_plumbing(page_id):
+        idioma = "en"
     with _cfg["get_conn"]() as c:
         c.execute("""INSERT INTO fb_estado (page_id, psid, pausado, avisado, ult_usuario, recordatorios, idioma)
                      VALUES (?,?,?,?,?,0,?)

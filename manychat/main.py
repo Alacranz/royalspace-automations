@@ -1008,6 +1008,13 @@ except ImportError:
     import filtros  # noqa: E402
 
 
+# Nicho plomería (Lead Smart) por página de Facebook — ver manychat/plumbing.py
+try:
+    from manychat import plumbing  # noqa: E402
+except ImportError:
+    import plumbing  # noqa: E402
+
+
 def _lang_para(reply: str, user_text: str) -> str:
     return "en" if (detect_language(user_text) or detect_language(reply)) == "en" else "es"
 
@@ -1034,6 +1041,9 @@ def responder(req: ChatRequest) -> dict:
 
     if not text:
         return {"response": "", "action": "skip", "detected_zip": ""}
+
+    # Plomería (Emma Taylor): siempre en inglés, su propio prompt, etiquetas y señales.
+    es_pl = plumbing.nicho_de_subscriber(req.subscriber_id) == plumbing.NICHO_PLUMBING
 
     # ── Opt-out / enojo ───────────────────────────────────────────────────────
     if is_opt_out(text):
@@ -1088,7 +1098,9 @@ def responder(req: ChatRequest) -> dict:
     # 2026-12-09: ya no se pasa a un humano. Si la persona dice que nadie contestó, que la llamada se corta o
     # no entra, la IA explica que las líneas se saturan en horas pico y la invita a reintentar en unos minutos;
     # messenger_direct le manda un recordatorio de reintento ~25 min después (etiqueta «No conecta»).
-    if sin_respuesta or (extract_zip(text) and pidio_zip_por_falla):
+    if es_pl and sin_respuesta:
+        approx_zip_note = plumbing.NOTA_SIN_RESPUESTA
+    elif sin_respuesta or (extract_zip(text) and pidio_zip_por_falla):
         approx_zip_note = (
             "NO CONNECTION / LINE BUSY: The user says nobody answered, the call dropped, didn't go through or the line "
             "was busy. In 1-2 short sentences: apologize warmly, explain that at some moments the lines get very busy "
@@ -1101,8 +1113,8 @@ def responder(req: ChatRequest) -> dict:
     # ── Detectar tipo de mensaje ──────────────────────────────────────────────
     image_sent      = is_image_or_attachment(text)
     wants_human     = is_requesting_human(text)
-    is_pain         = has_keyword(text, PAIN_KEYWORDS)
-    is_high_value   = has_keyword(text, HIGH_VALUE_KEYWORDS)
+    is_pain         = has_keyword(text, plumbing.URGENCIA if es_pl else PAIN_KEYWORDS)
+    is_high_value   = has_keyword(text, plumbing.ALTO_VALOR if es_pl else HIGH_VALUE_KEYWORDS)
 
     # Si es solo imagen/adjunto sin texto, usar un placeholder para Claude
     text_for_claude = "[El usuario envió una imagen o archivo adjunto]" if image_sent else text
@@ -1120,6 +1132,10 @@ def responder(req: ChatRequest) -> dict:
     else:
         final_lang = "en"
         _lang_source = "default"   # sin señal: Claude decide
+    idioma_real = final_lang if _lang_source != "default" else ""
+    if es_pl:  # Lead Smart solo acepta llamadas en inglés: el bot siempre contesta en inglés
+        final_lang = "en"
+        set_subscriber_language(req.subscriber_id, "en")
 
     # ── Construir contexto para Claude ───────────────────────────────────────
     context_parts: list[str] = []
@@ -1143,7 +1159,9 @@ def responder(req: ChatRequest) -> dict:
             "Warmly acknowledge you remember them or that they've contacted us before."
         )
 
-    if image_sent:
+    if image_sent and es_pl:
+        context_parts.append(plumbing.NOTA_IMAGEN)
+    elif image_sent:
         context_parts.append(
             "The user sent an image or photo. Do NOT mention that you cannot see it. "
             "Respond naturally and warmly as if they are showing you a dental concern. "
@@ -1160,14 +1178,18 @@ def responder(req: ChatRequest) -> dict:
     if approx_zip_note:
         context_parts.append(approx_zip_note)
 
-    if is_pain:
+    if is_pain and es_pl:
+        context_parts.append(plumbing.NOTA_URGENCIA)
+    elif is_pain:
         context_parts.append(
             "DENTAL EMERGENCY / PAIN DETECTED. Respond with empathy and STRONG urgency. "
             "This person needs attention NOW. Prioritize getting them to call us immediately — "
             "do not delay, dental pain/infections can worsen quickly."
         )
 
-    if is_high_value:
+    if is_high_value and es_pl:
+        context_parts.append(plumbing.NOTA_ALTO_VALOR)
+    elif is_high_value:
         context_parts.append(
             "HIGH-VALUE TREATMENT MENTIONED (implants, veneers, dentures, cosmetic, etc.). "
             "Show extra enthusiasm and warmth. These treatments are life-changing. "
@@ -1182,7 +1204,13 @@ def responder(req: ChatRequest) -> dict:
             f"Rephrase completely — different angle, different words, same goal."
         )
 
-    if is_business_hours():
+    if is_business_hours() and es_pl:
+        context_parts.append(
+            "AVAILABILITY: We are currently OPEN right now (hours: Mon-Fri 9AM-6PM EST, Sat 9AM-3PM EST). If the user "
+            "asks whether you are available, answer YES warmly and invite them to call so we connect them with a local "
+            "plumber. Never promise same-day service or arrival times."
+        )
+    elif is_business_hours():
         context_parts.append(
             "AVAILABILITY: We are currently OPEN and available right now (hours: Mon-Fri 9AM-6PM EST, Sat 9AM-3PM EST). "
             "If the user asks whether you are available, open, or working today — answer YES directly and warmly, then invite them to call. "
@@ -1208,7 +1236,10 @@ def responder(req: ChatRequest) -> dict:
             f"FUERA DE HORARIO — responde EXACTAMENTE con este mensaje, sin agregar nada más: \"{oot_msg}\""
         )
 
-    if _lang_source == "current":
+    if es_pl:
+        context_parts.insert(0, plumbing.NOTA_ESPANOL if idioma_real == "es" else
+                             "LANGUAGE: Respond 100% in English. No Spanish words.")
+    elif _lang_source == "current":
         # Señal fuerte: el mensaje actual tiene marcadores claros → mandato estricto
         if final_lang == "en":
             context_parts.insert(0, "LANGUAGE: The user is writing in English. Respond 100% in English. No Spanish words.")
@@ -1243,7 +1274,7 @@ def responder(req: ChatRequest) -> dict:
     system_blocks: list[dict] = [
         {
             "type": "text",
-            "text": SYSTEM_PROMPT,
+            "text": plumbing.SYSTEM_PROMPT if es_pl else SYSTEM_PROMPT,
             "cache_control": {"type": "ephemeral", "ttl": "1h"},
         }
     ]
@@ -1264,6 +1295,11 @@ def responder(req: ChatRequest) -> dict:
             messages=messages,
         )
         reply = _sin_contacto_saliente(_sin_precios(result.content[0].text.strip(), text), text)
+        if es_pl:
+            if reply in filtros.REEMPLAZO_PRECIO.values():
+                reply = plumbing.PRECIO
+            elif reply in filtros.REEMPLAZO_CONTACTO.values():
+                reply = plumbing.CONTACTO
         log_tokens(
             result.usage.input_tokens,
             result.usage.output_tokens,
@@ -1276,7 +1312,7 @@ def responder(req: ChatRequest) -> dict:
     # Sin señal de idioma en el mensaje ni en el historial: el idioma real es el que usó la IA al responder
     # (por defecto español). Antes quedaba "en" y el botón y los recordatorios salían en inglés a
     # pacientes hispanohablantes que solo escribieron "Info", un emoji o un número.
-    if _lang_source == "default":
+    if _lang_source == "default" and not es_pl:
         reply_lang = detect_language(reply)
         final_lang = reply_lang if reply_lang in ("en", "es") else "es"
         set_subscriber_language(req.subscriber_id, final_lang)
@@ -1293,10 +1329,10 @@ def responder(req: ChatRequest) -> dict:
     norm = normalize_text(text)
     tags: list[str] = []
     if is_pain:
-        tags.append("Urgencia / dolor")
+        tags.append("Urgencia / fuga" if es_pl else "Urgencia / dolor")
     if is_high_value:
         tags.append("Alto valor")
-    if MEDICAID_RE.search(norm):
+    if MEDICAID_RE.search(norm) and not es_pl:
         tags.append("Medicaid")
     if FUERA_USA_RE.search(norm):
         tags.append("Fuera de USA")
@@ -1313,7 +1349,7 @@ def responder(req: ChatRequest) -> dict:
     # otra opción (la llamada ya le falló) ni cuando la persona dice que ya lo resolvió.
     fuera_de_servicio = bool(FUERA_USA_RE.search(norm) or SIN_SERVICIO_RESP_RE.search(normalize_text(reply)))
     pidiendo_zip      = False  # 2026-12-09: ya no se pide el ZIP por falla; se invita a reintentar
-    ya_resuelto       = bool(YA_RESUELTO_RE.search(norm))
+    ya_resuelto       = bool(YA_RESUELTO_RE.search(norm) or (es_pl and plumbing.YA_RESUELTO_RE.search(norm)))
     sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto
 
     return {
@@ -1333,8 +1369,10 @@ def responder(req: ChatRequest) -> dict:
         # Dijo que ya no lo necesita: se cortan los recordatorios.
         "sin_interes":  bool(last_assistant_msg and re.search(r"botones:", last_assistant_msg)
                              and re.match(r"[\W_]*(ya encontr|ya no|no,? gracias|ya tengo|found one|no,? thanks|"
-                                          r"no longer|already (found|have))", norm, re.I)),
+                                          r"no longer|already (found|have)|all fixed|it'?s fixed)", norm, re.I)),
         "language_source": _lang_source,
+        "idioma_real":  idioma_real,  # idioma en que escribió la persona (plomería contesta siempre en inglés)
+        "nicho":        "plumbing" if es_pl else "dental",
         "abierto":      is_business_hours(),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
         "boton":        not sin_boton,
