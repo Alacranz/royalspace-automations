@@ -444,22 +444,29 @@ CIERRE_RE = re.compile(
     r"^\W*(ok(ay)?|k|kk|thanks?( you)?( so much)?|thx|ty|lol+( lol)*|ha(ha)+|hehe|cool|nice|great|awesome|perfect"
     r"|sounds good|got it|you too|same to you|bye|good ?bye|good ?night|take care|god bless( you)?"
     r"|merry (christmas|xmas)( to you( too)?)?( everybody| everyone)?|happy (holidays|new year)"
-    r"|have a (great|good|nice|wonderful) (day|night|weekend|one)|gracias|feliz navidad)\W*$", re.IGNORECASE)
+    r"|have a (great|good|nice|wonderful) (day|night|weekend|one)"
+    r"|(muchas |mil )?gracias( a (ti|usted))?|dale|listo|vale|okey|ja(ja)+|je(je)+|igualmente|amen|amén"
+    r"|bendiciones|dios (te|le|los) bendiga|feliz navidad( para (ti|todos|usted))?|feliz (año|ano) nuevo"
+    r"|felices fiestas|buenas noches|buen d[ií]a|saludos|chao|adi[oó]s|cu[ií]date|que est[eé]s? bien"
+    r"|bueno|perfecto|excelente|genial|ok gracias)\W*$", re.IGNORECASE)
 PIROPO_RE = re.compile(
     r"(beautiful|pretty|gorgeous|sexy|cute|hottie|you'?re hot|single|married|go out|a date|love you|marry me"
-    r"|your (pic|picture|photo)|hermosa|bonita|linda)", re.IGNORECASE)
+    r"|your (pic|picture|photo)|hermosa|bonita|linda|bella|guapa|preciosa|mi amor|mamacita|soltera|casada"
+    r"|una cita contigo|tu foto)", re.IGNORECASE)
 INTENCION_RE = re.compile(
     r"(\byes\b|yeah|yep|sure|please|\bs[ií]\b|call|phone|number|price|cost|how much|quote|estimate|appointment|schedule|available|help|need|fix|repair"
-    r"|broke|not working|won'?t|issue|problem|install|replace|emergency|tech|plumber|today|tomorrow|now|\?)",
+    r"|broke|not working|won'?t|issue|problem|install|replace|emergency|tech|plumber|today|tomorrow|now|\?"
+    r"|llam|n[uú]mero|tel[eé]fono|precio|cu[aá]nto|costo|cita|necesit|quiero|ayud|dolor|duele|diente|muela|dentista"
+    r"|seguro|medicaid|hoy|ma[nñ]ana|ahora|d[oó]nde|horario|\b(claro|por favor)\b)",
     re.IGNORECASE)
 NOTA_CHARLA = (
     "The user is making small talk with no service request (jokes, holidays, compliments, personal stories). Reply "
-    "in ONE short, warm sentence, do not ask any question back, do not continue the topic, and simply remind them "
+    "in ONE short, warm sentence (in the language you must use), do not ask any question back, do not continue the topic, and simply remind them "
     "we're here when they need help. If they complimented your looks or flirted, just say thank you politely and "
     "move on — never flirt back.")
 
 
-def es_charla(texto: str) -> str:
+def es_charla(texto: str, intencion=None) -> str:
     """'cierre' (emoji/like/gracias/felicitaciones), 'charla' (sin intención) o '' (tiene intención)."""
     t = (texto or "").strip()
     if not t or t.startswith("[imagen"):
@@ -468,6 +475,6 @@ def es_charla(texto: str) -> str:
         return "cierre"
     if PIROPO_RE.search(t):
         return "charla"
-    if clasificar(t) or INTENCION_RE.search(t):
+    if clasificar(t) or INTENCION_RE.search(t) or (intencion and intencion(t)):
         return ""
     return "charla"

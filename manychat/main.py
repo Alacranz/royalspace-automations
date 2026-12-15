@@ -1132,13 +1132,15 @@ def responder(req: ChatRequest) -> dict:
         save_message(req.subscriber_id, "user", text)
         return {"response": "", "action": "pause", "detected_zip": ""}
 
-    # ── Charla sin intención (plomería/HVAC): una respuesta amable y después silencio ──────────────
-    charla = plumbing.es_charla(text) if es_pl else ""
+    # ── Charla sin intención (todas las páginas): una respuesta amable y después silencio ──────────────
+    charla = plumbing.es_charla(text, None if es_pl else
+                                (lambda t: has_keyword(t, PAIN_KEYWORDS) or has_keyword(t, HIGH_VALUE_KEYWORDS)))
     if charla:
         _hist = get_history(req.subscriber_id)
         _ult_bot = next((h["content"] for h in reversed(_hist) if h["role"] == "assistant"), None)
         _users = [h["content"] for h in _hist if h["role"] == "user"]
-        _racha = bool(_users) and plumbing.es_charla(_users[-1]) != ""
+        _racha = bool(_users) and plumbing.es_charla(_users[-1], None if es_pl else
+            (lambda t: has_keyword(t, PAIN_KEYWORDS) or has_keyword(t, HIGH_VALUE_KEYWORDS))) != ""
         # Si la última pregunta del bot espera respuesta ("Can I help…?" → "ok"), no es charla.
         _espera = bool(_ult_bot and _ult_bot.rstrip().endswith("?"))
         if _ult_bot is not None and not _espera and (charla == "cierre" or _racha):
