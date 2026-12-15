@@ -737,7 +737,8 @@ BUSINESS_HOURS = {
     5: (9, 15),  # Saturday
     # Sunday: closed
 }
-# Plomería (Lead Smart, confirmado 2026-12-14): L-V 7-19, S 10-16, D 10-14, hora del Este.
+# Plomería (Lead Smart, confirmado 2026-12-15 por escrito): L-V 7-19, S 10-16, D 10-14, hora del CENTRO (CST).
+PLUMBING_TZ = pytz.timezone("America/Chicago")
 PLUMBING_HOURS = {0: (7, 19), 1: (7, 19), 2: (7, 19), 3: (7, 19), 4: (7, 19), 5: (10, 16), 6: (10, 14)}
 
 
@@ -773,15 +774,16 @@ def get_next_open_label(lang: str = "es", nicho: str = "dental") -> str:
     """Returns 'hoy a las 9:00 AM' / 'mañana…' / 'el lunes…' in the right language."""
     now = datetime.now(BUSINESS_TZ)
     if nicho == "plumbing":
+        now = datetime.now(PLUMBING_TZ)
         horas = PLUMBING_HOURS
         hoy = horas.get(now.weekday())
         if hoy and now.hour < hoy[0]:
-            return f"today at {_hora_label(hoy[0])} Eastern time"
+            return f"today at {_hora_label(hoy[0])} Central time"
         for delta in range(1, 8):
             d = (now + timedelta(days=delta)).weekday()
             if horas.get(d):
                 cuando = "tomorrow" if delta == 1 else f"on {DAY_NAMES_EN[d]}"
-                return f"{cuando} at {_hora_label(horas[d][0])} Eastern time"
+                return f"{cuando} at {_hora_label(horas[d][0])} Central time"
         return "soon"
     if aviso_feriado(lang, now):
         return ("on Monday, November 30, at 9:00 a.m. Eastern time" if lang == "en"
@@ -802,7 +804,8 @@ def get_next_open_label(lang: str = "es", nicho: str = "dental") -> str:
 
 
 def is_business_hours(now: datetime | None = None, nicho: str = "dental") -> bool:
-    now = datetime.now(BUSINESS_TZ) if now is None else now.astimezone(BUSINESS_TZ)
+    tz = PLUMBING_TZ if nicho == "plumbing" else BUSINESS_TZ
+    now = datetime.now(tz) if now is None else now.astimezone(tz)
     if nicho != "plumbing" and aviso_feriado(now=now):
         return False
     hours = _horario(nicho).get(now.weekday())
@@ -1288,7 +1291,7 @@ def responder(req: ChatRequest) -> dict:
     if es_pl and is_business_hours(nicho=nicho):
         context_parts.append(
             "AVAILABILITY: We are currently OPEN right now (hours: Mon-Fri 7AM-7PM, Sat 10AM-4PM, Sun 10AM-2PM "
-            "Eastern time). If the user "
+            "Central time). If the user "
             "asks whether you are available, answer YES warmly and invite them to call so we connect them with a local "
             "plumber. Never promise same-day service or arrival times."
         )
