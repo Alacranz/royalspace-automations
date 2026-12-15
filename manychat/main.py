@@ -1132,6 +1132,20 @@ def responder(req: ChatRequest) -> dict:
         save_message(req.subscriber_id, "user", text)
         return {"response": "", "action": "pause", "detected_zip": ""}
 
+    # ── Charla sin intención (plomería/HVAC): una respuesta amable y después silencio ──────────────
+    charla = plumbing.es_charla(text) if es_pl else ""
+    if charla:
+        _hist = get_history(req.subscriber_id)
+        _ult_bot = next((h["content"] for h in reversed(_hist) if h["role"] == "assistant"), None)
+        _users = [h["content"] for h in _hist if h["role"] == "user"]
+        _racha = bool(_users) and plumbing.es_charla(_users[-1]) != ""
+        # Si la última pregunta del bot espera respuesta ("Can I help…?" → "ok"), no es charla.
+        _espera = bool(_ult_bot and _ult_bot.rstrip().endswith("?"))
+        if _ult_bot is not None and not _espera and (charla == "cierre" or _racha):
+            save_message(req.subscriber_id, "user", text)
+            print(f"[chat] charla sin intención ({charla}): no contesto, quedan los recordatorios", flush=True)
+            return {"response": "", "action": "skip", "detected_zip": "", "motivo": "charla"}
+
     # El aviso de cierre no depende de una respuesta generada ni invita a llamar.
     if aviso_feriado():
         lang = detect_language(text)
@@ -1271,6 +1285,9 @@ def responder(req: ChatRequest) -> dict:
         context_parts.append(NOTA_POR_SU_CUENTA)
     elif diferido_lejos or diferido_cerca:
         context_parts.append(NOTA_DIFERIR)
+
+    if charla:
+        context_parts.append(plumbing.NOTA_CHARLA)
 
     if is_pain and es_pl:
         context_parts.append(plumbing.NOTA_URGENCIA_HVAC if es_hvac else plumbing.NOTA_URGENCIA)

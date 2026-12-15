@@ -562,7 +562,10 @@ async def recibir(request: Request, tareas: BackgroundTasks):
             psid = str((ev.get("sender") or {}).get("id", ""))
             texto = (msg.get("text") or "").strip()
             if not texto and msg.get("attachments"):
-                texto = "[imagen o archivo adjunto]"
+                adj = msg["attachments"][0] or {}
+                # El "Me gusta" de Messenger llega como sticker: es un 👍, no una foto.
+                texto = "👍" if (adj.get("payload") or {}).get("sticker_id") or msg.get("sticker_id") \
+                    else "[imagen o archivo adjunto]"
             if not psid or not _registrar(mid, page_id, psid):
                 continue  # reenvío de Meta: ya lo procesamos
             if _es_plumbing(page_id):

@@ -435,3 +435,39 @@ MSG_HVAC = {
     "COMENTARIOS": _dos(_COMENT_H),
     "SALUDO_COMENTARIO": MSG["SALUDO_COMENTARIO"],
 }
+
+
+# ═══════════ Charla sin intención (2026-12-15) ═══════════
+# Gente que se queda conversando (likes, "merry christmas", piropos, anécdotas) sin intención de llamar.
+# El bot contesta UNA vez, corto y amable, y luego se calla: quedan los recordatorios para volver a la llamada.
+CIERRE_RE = re.compile(
+    r"^\W*(ok(ay)?|k|kk|thanks?( you)?( so much)?|thx|ty|lol+( lol)*|ha(ha)+|hehe|cool|nice|great|awesome|perfect"
+    r"|sounds good|got it|you too|same to you|bye|good ?bye|good ?night|take care|god bless( you)?"
+    r"|merry (christmas|xmas)( to you( too)?)?( everybody| everyone)?|happy (holidays|new year)"
+    r"|have a (great|good|nice|wonderful) (day|night|weekend|one)|gracias|feliz navidad)\W*$", re.IGNORECASE)
+PIROPO_RE = re.compile(
+    r"(beautiful|pretty|gorgeous|sexy|cute|hottie|you'?re hot|single|married|go out|a date|love you|marry me"
+    r"|your (pic|picture|photo)|hermosa|bonita|linda)", re.IGNORECASE)
+INTENCION_RE = re.compile(
+    r"(\byes\b|yeah|yep|sure|please|\bs[ií]\b|call|phone|number|price|cost|how much|quote|estimate|appointment|schedule|available|help|need|fix|repair"
+    r"|broke|not working|won'?t|issue|problem|install|replace|emergency|tech|plumber|today|tomorrow|now|\?)",
+    re.IGNORECASE)
+NOTA_CHARLA = (
+    "The user is making small talk with no service request (jokes, holidays, compliments, personal stories). Reply "
+    "in ONE short, warm sentence, do not ask any question back, do not continue the topic, and simply remind them "
+    "we're here when they need help. If they complimented your looks or flirted, just say thank you politely and "
+    "move on — never flirt back.")
+
+
+def es_charla(texto: str) -> str:
+    """'cierre' (emoji/like/gracias/felicitaciones), 'charla' (sin intención) o '' (tiene intención)."""
+    t = (texto or "").strip()
+    if not t or t.startswith("[imagen"):
+        return ""
+    if not re.search(r"[a-zA-Záéíóúñ]", t) or CIERRE_RE.match(t):
+        return "cierre"
+    if PIROPO_RE.search(t):
+        return "charla"
+    if clasificar(t) or INTENCION_RE.search(t):
+        return ""
+    return "charla"
