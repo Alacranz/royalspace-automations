@@ -1321,6 +1321,40 @@ def _marcar_servicio(page_id: str, psid: str, texto: str, fuente: str, forzar: b
     if cambio:
         print(f"[messenger] chat {hashlib.sha256(psid.encode()).hexdigest()[:8]} → servicio {svc} (por {fuente})",
               flush=True)
+        threading.Thread(target=_etiqueta_servicio, args=(page_id, psid, svc), daemon=True).start()
+
+
+ETIQUETA_SERVICIO = {plumbing.SERVICIO_PLOMERIA: "Plumbing", plumbing.SERVICIO_HVAC: "HVAC"}
+
+
+def _etiqueta_servicio(page_id: str, psid: str, svc: str) -> None:
+    """Etiqueta HVAC o Plumbing apenas se sabe el servicio, y quita la otra si el chat cambió de servicio."""
+    try:
+        otra = ETIQUETA_SERVICIO[plumbing.SERVICIO_HVAC if svc == plumbing.SERVICIO_PLOMERIA
+                                 else plumbing.SERVICIO_PLOMERIA]
+        _quitar_etiqueta(page_id, psid, otra)
+        _etiquetar_una_vez(page_id, psid, ETIQUETA_SERVICIO[svc])
+    except Exception as e:
+        print(f"[messenger] etiqueta de servicio: {type(e).__name__}", flush=True)
+
+
+def _quitar_etiqueta(page_id: str, psid: str, nombre: str) -> None:
+    with _cfg["get_conn"]() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetado (page_id TEXT, psid TEXT, nombre TEXT, ts INTEGER, "
+                  "PRIMARY KEY (page_id, psid, nombre))")
+        tenia = c.execute("SELECT 1 FROM fb_etiquetado WHERE page_id=? AND psid=? AND nombre=?",
+                          (page_id, psid, nombre)).fetchone()
+    if not tenia:
+        return
+    eid = _id_etiqueta(page_id, nombre, crear=False)
+    if eid:
+        r = requests.delete(f"{GRAPH}/{eid}/label", params={"access_token": _token(page_id), "user": psid},
+                            timeout=20)
+        if r.status_code != 200:
+            print(f"[messenger] no pude quitar '{nombre}': {r.text[:150]}", flush=True)
+            return
+    with _cfg["get_conn"]() as c:
+        c.execute("DELETE FROM fb_etiquetado WHERE page_id=? AND psid=? AND nombre=?", (page_id, psid, nombre))
 
 
 def _txt(page_id: str, nombre: str, psid: str = "", servicio: str | None = None) -> dict:
