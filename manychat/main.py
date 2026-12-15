@@ -648,9 +648,9 @@ DIFERIR_CERCA_RE = re.compile(
     r"(\bnot (right )?now\b|\bnot yet\b|maybe later|\blater\b|ahora no|ahorita no|todav[ií]a no|por ahora no"
     r"|m[aá]s tarde|en un rato|luego te|despu[eé]s llamo)", re.IGNORECASE)
 NOTA_DIFERIR = (
-    "The user is postponing (not now / later / another season). Do NOT push them to call now and do NOT mention "
-    "the phone or the button. Reply in 1-2 warm sentences: totally fine, we'll be here whenever they're ready. "
-    "No questions."
+    "The user is postponing (not now / later / another season). Do NOT push them to call now. Reply in 1-2 warm "
+    "sentences: totally fine, we'll be here whenever they're ready (our number will be shown right after your "
+    "message, so you may say you're leaving it for them). No questions."
 )
 
 
@@ -1417,7 +1417,7 @@ def responder(req: ChatRequest) -> dict:
     fuera_de_servicio = bool(FUERA_USA_RE.search(norm) or SIN_SERVICIO_RESP_RE.search(normalize_text(reply)))
     pidiendo_zip      = False  # 2026-12-09: ya no se pide el ZIP por falla; se invita a reintentar
     ya_resuelto       = bool(YA_RESUELTO_RE.search(norm) or (es_pl and plumbing.YA_RESUELTO_RE.search(norm)))
-    sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto or diferido_lejos
+    sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto
 
     return {
         "response":     reply,
@@ -1443,9 +1443,11 @@ def responder(req: ChatRequest) -> dict:
         "abierto":      is_business_hours(nicho=nicho),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
         "boton":        not sin_boton,
-        "invita_llamar": bool(INVITA_LLAMAR_RE.search(reply or "")) and not diferido_cerca,
+        "invita_llamar": bool(INVITA_LLAMAR_RE.search(reply or "")),
+        # Lo deja para después: la tarjeta dice "te dejo el número para cuando estés listo" (no "LLAMA AHORA").
+        "diferido":     "lejos" if diferido_lejos else "cerca" if diferido_cerca else "",
         "motivo_sin_boton": ("fuera_de_servicio" if fuera_de_servicio else "pidiendo_zip" if pidiendo_zip
-                             else "ya_resuelto" if ya_resuelto else "diferido" if diferido_lejos else ""),
+                             else "ya_resuelto" if ya_resuelto else ""),
     }
 
 

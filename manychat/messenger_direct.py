@@ -34,6 +34,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -764,7 +765,13 @@ def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: st
 _seq_ia: dict = {}
 
 
-def _programar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
+def _tarjeta_suave(page_id: str, idioma: str) -> str:
+    idioma = "en" if _es_plumbing(page_id) else (idioma if idioma in TARJETA_SUAVE else "es")
+    zip_ = plumbing.ZIP if _es_plumbing(page_id) else TARJETA_SUAVE_ZIP[idioma]
+    return f"{random.choice(TARJETA_SUAVE[idioma])}\n{zip_}"
+
+
+def _programar_tarjeta(page_id: str, psid: str, idioma: str, texto: str | None = None) -> None:
     """Tarjeta de llamar: inmediata en la primera respuesta; después, una sola vez cuando la charla
     se calma (MESSENGER_TARJETA_SEG sin que la persona escriba ni la IA responda)."""
     clave = (page_id, psid)
@@ -773,8 +780,8 @@ def _programar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
         seq = _seq_ia[clave]
     with _cfg["get_conn"]() as c:
         f = c.execute("SELECT tarjeta FROM fb_estado WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
-    if not (f and f[0]):
-        _mandar_tarjeta(page_id, psid, idioma)
+    if not (f and f[0]) or texto:
+        _mandar_tarjeta(page_id, psid, idioma, texto)  # la de "cuando estés listo" va de una vez
         return
 
     def esperar():
@@ -786,8 +793,8 @@ def _programar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
     threading.Thread(target=esperar, daemon=True).start()
 
 
-def _mandar_tarjeta(page_id: str, psid: str, idioma: str) -> None:
-    if _boton_llamar(page_id, psid, idioma):
+def _mandar_tarjeta(page_id: str, psid: str, idioma: str, texto: str | None = None) -> None:
+    if _boton_llamar(page_id, psid, idioma, texto or ""):
         _metrica(page_id, "tarjetas")
         # Respaldo: a veces Meta no muestra el botón hasta recargar. El número en texto siempre se ve y se toca.
         tel = _telefono(page_id, idioma)
@@ -972,6 +979,17 @@ def _bucle_oficina() -> None:
 # del idioma; muchos no lo marcan y la llamada se pierde (≈1 de cada 5 en nov-2026), por eso se recuerda siempre.
 TARJETA_ES = ("📞 LLAMA AHORA\nAl llamar presiona 1 para español y luego marca tu código postal de 5 dígitos.")
 TARJETA_EN = "📞 CALL NOW\nHave your 5-digit zip code ready: the call will ask you to type it."
+# Cuando la persona lo deja para después: se le deja el número sin el "LLAMA AHORA" (2026-12-15).
+TARJETA_SUAVE = {
+    "es": ["📞 Te dejo nuestro número para que nos llames cuando estés listo.",
+           "📞 Aquí tienes nuestro número para que nos llames cuando puedas.",
+           "📞 Guarda nuestro número y llámanos cuando te desocupes."],
+    "en": ["📞 Here's our number so you can call us whenever you're ready.",
+           "📞 I'll leave you our number so you can call us when it works for you.",
+           "📞 Save our number and give us a call whenever you're free."],
+}
+TARJETA_SUAVE_ZIP = {"es": "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos.",
+                     "en": "When you call, have your 5-digit zip code ready."}
 
 _RECORDATORIOS = {
     # (minutos desde el último mensaje de la persona, texto) — siempre dentro de la ventana de 24 h de Meta y
@@ -1760,7 +1778,15 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         _metrica(page_id, f"sin_boton_{res.get('motivo_sin_boton') or 'otro'}")
         print(f"[messenger] {quien}: sin botón ni recordatorios ({res.get('motivo_sin_boton')})", flush=True)
     elif ok and res.get("action") == "respond":
-        if res.get("abierto", True) and res.get("invita_llamar", True):
+        if res.get("abierto", True) and res.get("diferido"):
+            # Lo deja para después: se le deja el número con "llámanos cuando estés listo", no "LLAMA AHORA".
+            _programar_tarjeta(page_id, psid, idioma, _tarjeta_suave(page_id, idioma))
+            _metrica(page_id, f"diferido_{res['diferido']}")
+            if res["diferido"] == "lejos":  # primavera, el mes que viene…: sin recordatorios hasta que escriba
+                with _cfg["get_conn"]() as c:
+                    c.execute("UPDATE fb_estado SET recordatorios=?, avisar=0 WHERE page_id=? AND psid=?",
+                              (N_RECORDATORIOS, page_id, psid))
+        elif res.get("abierto", True) and res.get("invita_llamar", True):
             _programar_tarjeta(page_id, psid, idioma)
         elif res.get("abierto", True):
             # La respuesta no invita a llamar (despedida, "no hay problema", una aclaración): sin botón esta vez.
