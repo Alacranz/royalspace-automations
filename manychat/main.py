@@ -1512,6 +1512,11 @@ messenger_direct.configurar(responder=responder, chat_request=ChatRequest, get_c
                             es_baja=is_opt_out,
                             sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))))
 app.include_router(messenger_direct.router)
+try:
+    from manychat import landing_hvac  # noqa: E402
+except ImportError:
+    import landing_hvac  # noqa: E402
+app.include_router(landing_hvac.router)
 
 # Revisión periódica del bot (la consume monitoring/messenger_review.py, L-M-V)
 try:
