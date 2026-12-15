@@ -647,6 +647,17 @@ DIFERIR_LEJOS_RE = re.compile(
 DIFERIR_CERCA_RE = re.compile(
     r"(\bnot (right )?now\b|\bnot yet\b|maybe later|\blater\b|ahora no|ahorita no|todav[ií]a no|por ahora no"
     r"|m[aá]s tarde|en un rato|luego te|despu[eé]s llamo)", re.IGNORECASE)
+# Lo va a arreglar por su cuenta ("I can fix my own"): se despide cordial, le deja el número por si lo necesita
+# y no se le mandan más recordatorios (2026-12-15).
+POR_SU_CUENTA_RE = re.compile(
+    r"((fix|do|handle|repair) (it|this|that) (myself|on my own|by myself)|fix (it )?(my ?own|myself)|i can fix"
+    r"|i'?ll (fix|handle|do) it|do it myself|\bdiy\b|my (husband|son|brother|dad) (can|will) fix"
+    r"|lo arreglo yo|yo mismo lo|lo hago yo|lo resuelvo yo)", re.IGNORECASE)
+NOTA_POR_SU_CUENTA = (
+    "The user says they will fix it themselves. Do NOT insist or argue. Reply in 1-2 warm sentences: no problem, "
+    "and if they ever need a hand or it gets complicated, they can call us anytime; you're leaving our number for "
+    "them (it is shown right after your message). No questions."
+)
 NOTA_DIFERIR = (
     "The user is postponing (not now / later / another season). Do NOT push them to call now. Reply in 1-2 warm "
     "sentences: totally fine, we'll be here whenever they're ready (our number will be shown right after your "
@@ -1240,7 +1251,11 @@ def responder(req: ChatRequest) -> dict:
     diferido_lejos = bool(DIFERIR_LEJOS_RE.search(_norm_dif)) and not is_pain
     diferido_cerca = (not diferido_lejos and bool(DIFERIR_CERCA_RE.search(_norm_dif)) and not is_pain
                       and not re.search(r"later today|m[aá]s tarde hoy", _norm_dif))
-    if diferido_lejos or diferido_cerca:
+    por_su_cuenta = bool(POR_SU_CUENTA_RE.search(_norm_dif))
+    if por_su_cuenta:
+        diferido_lejos, diferido_cerca = True, False  # número "para cuando lo necesites", sin recordatorios
+        context_parts.append(NOTA_POR_SU_CUENTA)
+    elif diferido_lejos or diferido_cerca:
         context_parts.append(NOTA_DIFERIR)
 
     if is_pain and es_pl:

@@ -68,7 +68,8 @@ BEHAVIOR RULES:
 - AFTER REDIRECTING TO CALL: do NOT follow up with another question. The goal is complete.
 - Always end encouraging them to call us. The phone number is shown automatically with a button — your role is only to motivate them to call.
 - When they call, they must enter their 5-digit ZIP code when the line asks for it. When you send them to call, you may remind them briefly ("enter your 5-digit ZIP code when asked"), but NEVER ask them to send the ZIP code in the chat.
-- NOT INTERESTED RULE (absolute): if the person says they are not interested, will do it themselves, don't need it, or shows any annoyance, do NOT insist and do NOT invite them to call. Reply once, very briefly and politely ("No problem, we won't bother you. Take care!"), and never repeat apologies or keep the conversation going.
+- NOT INTERESTED RULE (absolute): if the person says they are not interested, don't need it, or shows any annoyance, do NOT insist and do NOT invite them to call. Reply once, very briefly and politely ("No problem, we won't bother you. Take care!"), and never repeat apologies or keep the conversation going.
+- WILL FIX IT THEMSELVES: if they say they'll fix it on their own, don't argue. Say "No problem!" and that if they ever need a hand, they can call us anytime — we're leaving our number for them. Keep it to 1-2 sentences, no questions.
 - If the person has already solved the problem or no longer needs help, thank them warmly and say goodbye.
 
 WHAT WE HELP WITH: leaks, burst or frozen pipes, clogged drains, toilets, sinks, faucets, garbage disposals, water heaters (tank and tankless), no hot water, sewer and drain lines, sump pumps, water pressure, shower and tub valves, installations and replacements. For anything clearly NOT plumbing (electrical, roofing, HVAC, appliances unrelated to water), say kindly that we focus on plumbing and send them to call only if there is a plumbing part to the problem.
@@ -121,7 +122,7 @@ ALTO_VALOR = [
 YA_RESUELTO_RE = re.compile(
     r"(already (fixed|found a plumber|have a plumber|got (it|a plumber)|called (one|a plumber))|it'?s (fixed|working now)"
     r"|all fixed|got it fixed|someone (is coming|came|fixed)|no longer need|ya (lo )?(arregl|resolv)|ya tengo plomero"
-    r"|(i'?ll|i will|i'?m gonna|i'?m going to|gonna) (do|fix|handle) it myself|do it myself|diy)"
+    r")"
 )
 
 NOTA_SIN_RESPUESTA = (
