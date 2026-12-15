@@ -1117,6 +1117,15 @@ def responder(req: ChatRequest) -> dict:
 
     # Plomería (Emma Taylor): siempre en inglés, su propio prompt, etiquetas y señales.
     es_pl = plumbing.nicho_de_subscriber(req.subscriber_id) == plumbing.NICHO_PLUMBING
+    # En la página de plomería cada chat puede ser de plomería o de HVAC (lo marca messenger_direct por el anuncio).
+    es_hvac = False
+    if es_pl:
+        try:
+            _, _pid, _psid = req.subscriber_id.split(":")
+            with sqlite3.connect(DB_PATH) as _c:
+                es_hvac = plumbing.servicio_de(_c, _pid, _psid) == plumbing.SERVICIO_HVAC
+        except Exception as e:
+            print(f"[chat] no pude leer el servicio del chat: {e}", flush=True)
 
     # ── Opt-out / enojo ───────────────────────────────────────────────────────
     if is_opt_out(text, plomeria=es_pl):
@@ -1186,8 +1195,10 @@ def responder(req: ChatRequest) -> dict:
     # ── Detectar tipo de mensaje ──────────────────────────────────────────────
     image_sent      = is_image_or_attachment(text)
     wants_human     = is_requesting_human(text)
-    is_pain         = has_keyword(text, plumbing.URGENCIA if es_pl else PAIN_KEYWORDS)
-    is_high_value   = has_keyword(text, plumbing.ALTO_VALOR if es_pl else HIGH_VALUE_KEYWORDS)
+    is_pain         = has_keyword(text, (plumbing.URGENCIA_HVAC if es_hvac else plumbing.URGENCIA) if es_pl
+                                  else PAIN_KEYWORDS)
+    is_high_value   = has_keyword(text, (plumbing.ALTO_VALOR_HVAC if es_hvac else plumbing.ALTO_VALOR) if es_pl
+                                  else HIGH_VALUE_KEYWORDS)
 
     # Si es solo imagen/adjunto sin texto, usar un placeholder para Claude
     text_for_claude = "[El usuario envió una imagen o archivo adjunto]" if image_sent else text
@@ -1233,7 +1244,7 @@ def responder(req: ChatRequest) -> dict:
         )
 
     if image_sent and es_pl:
-        context_parts.append(plumbing.NOTA_IMAGEN)
+        context_parts.append(plumbing.NOTA_IMAGEN_HVAC if es_hvac else plumbing.NOTA_IMAGEN)
     elif image_sent:
         context_parts.append(
             "The user sent an image or photo. Do NOT mention that you cannot see it. "
@@ -1262,7 +1273,7 @@ def responder(req: ChatRequest) -> dict:
         context_parts.append(NOTA_DIFERIR)
 
     if is_pain and es_pl:
-        context_parts.append(plumbing.NOTA_URGENCIA)
+        context_parts.append(plumbing.NOTA_URGENCIA_HVAC if es_hvac else plumbing.NOTA_URGENCIA)
     elif is_pain:
         context_parts.append(
             "DENTAL EMERGENCY / PAIN DETECTED. Respond with empathy and STRONG urgency. "
@@ -1271,7 +1282,7 @@ def responder(req: ChatRequest) -> dict:
         )
 
     if is_high_value and es_pl:
-        context_parts.append(plumbing.NOTA_ALTO_VALOR)
+        context_parts.append(plumbing.NOTA_ALTO_VALOR_HVAC if es_hvac else plumbing.NOTA_ALTO_VALOR)
     elif is_high_value:
         context_parts.append(
             "HIGH-VALUE TREATMENT MENTIONED (implants, veneers, dentures, cosmetic, etc.). "
@@ -1359,7 +1370,7 @@ def responder(req: ChatRequest) -> dict:
     system_blocks: list[dict] = [
         {
             "type": "text",
-            "text": plumbing.SYSTEM_PROMPT if es_pl else SYSTEM_PROMPT,
+            "text": (plumbing.SYSTEM_PROMPT_HVAC if es_hvac else plumbing.SYSTEM_PROMPT) if es_pl else SYSTEM_PROMPT,
             "cache_control": {"type": "ephemeral", "ttl": "1h"},
         }
     ]
@@ -1382,9 +1393,9 @@ def responder(req: ChatRequest) -> dict:
         reply = _sin_contacto_saliente(_sin_precios(result.content[0].text.strip(), text), text)
         if es_pl:
             if reply in filtros.REEMPLAZO_PRECIO.values():
-                reply = plumbing.PRECIO
+                reply = plumbing.PRECIO_HVAC if es_hvac else plumbing.PRECIO
             elif reply in filtros.REEMPLAZO_CONTACTO.values():
-                reply = plumbing.CONTACTO
+                reply = plumbing.CONTACTO_HVAC if es_hvac else plumbing.CONTACTO
         log_tokens(
             result.usage.input_tokens,
             result.usage.output_tokens,
@@ -1414,9 +1425,11 @@ def responder(req: ChatRequest) -> dict:
     norm = normalize_text(text)
     tags: list[str] = []
     if is_pain:
-        tags.append("Urgencia / fuga" if es_pl else "Urgencia / dolor")
+        tags.append(("Urgencia / sin calefacción" if es_hvac else "Urgencia / fuga") if es_pl else "Urgencia / dolor")
     if is_high_value:
         tags.append("Alto valor")
+    if es_pl:
+        tags.append("HVAC" if es_hvac else "Plumbing")
     if MEDICAID_RE.search(norm) and not es_pl:
         tags.append("Medicaid")
     if FUERA_USA_RE.search(norm):

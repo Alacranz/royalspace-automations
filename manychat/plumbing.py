@@ -259,3 +259,179 @@ MSG = {
 # Etiquetas de Business Suite que se crean en las páginas de plomería
 ETIQUETAS = {"Sugerir zip", "Pide humano", "Fuera de horario", "Fuera de USA", "Urgencia / fuga", "Alto valor",
              "No conecta", "Español", "Inglés"}
+
+
+# ═══════════ HVAC (calefacción y aire) en la MISMA página de plomería (Emma Taylor) — 2026-12-15 ═══════════
+# Cada chat se marca como "plumbing" o "hvac" según el anuncio del que vino (título/saludo de la plantilla) o lo que
+# escribe la persona. Número de HVAC: MESSENGER_HVAC_PHONES = {"<page_id>": "+1…"}. Mismo horario y reglas de
+# Lead Smart (solo inglés, sin precios ni garantías).
+SERVICIO_PLOMERIA, SERVICIO_HVAC = "plumbing", "hvac"
+
+HVAC_RE = re.compile(
+    r"(\bhvac\b|furnace|(?<!water )heater(?! tank)|\bheat(ing)?\b|no heat|heat pump|\bboiler\b|radiator|thermostat"
+    r"|\ba/?c\b|air ?condition|aircon|\bcooling\b|blower|\bducts?\b|vents?\b|mini[- ]?split|condenser|compressor"
+    r"|calefacci|aire acondicionado|calentador de aire)", re.IGNORECASE)
+PLOMERIA_RE = re.compile(
+    r"(plumb|\bleak|\bpipes?\b|drain|clog|toilet|\bsink|faucet|garbage disposal|sewer|shower|\btub\b|water heater"
+    r"|hot water|water pressure|sump pump|valve|plomer|fuga|tuber|desag|inodoro|lavamanos|fregadero)", re.IGNORECASE)
+
+
+def clasificar(texto: str) -> str:
+    """'hvac', 'plumbing' o '' según el texto (anuncio, saludo de la plantilla o mensaje de la persona)."""
+    t = texto or ""
+    h, p = bool(HVAC_RE.search(t)), bool(PLOMERIA_RE.search(t))
+    if h and not p:
+        return SERVICIO_HVAC
+    if p and not h:
+        return SERVICIO_PLOMERIA
+    return ""
+
+
+def _tabla(conn) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS fb_servicio (page_id TEXT, psid TEXT, servicio TEXT, fuente TEXT, "
+                 "ts INTEGER, PRIMARY KEY (page_id, psid))")
+
+
+def servicio_de(conn, page_id: str, psid: str) -> str:
+    _tabla(conn)
+    f = conn.execute("SELECT servicio FROM fb_servicio WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+    return (f[0] if f else "") or SERVICIO_PLOMERIA
+
+
+def guardar_servicio(conn, page_id: str, psid: str, servicio: str, fuente: str, forzar: bool = True) -> bool:
+    """Guarda el servicio del chat. forzar=False solo lo pone si todavía no tenía. Devuelve True si cambió."""
+    if servicio not in (SERVICIO_PLOMERIA, SERVICIO_HVAC):
+        return False
+    _tabla(conn)
+    f = conn.execute("SELECT servicio FROM fb_servicio WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+    if f and (f[0] == servicio or not forzar):
+        return False
+    import time as _t
+    conn.execute("INSERT INTO fb_servicio VALUES (?,?,?,?,?) ON CONFLICT(page_id, psid) DO UPDATE SET "
+                 "servicio=excluded.servicio, fuente=excluded.fuente, ts=excluded.ts",
+                 (page_id, psid, servicio, fuente, int(_t.time())))
+    return True
+
+
+def _a_hvac(t: str) -> str:
+    for a, b in (("local plumbers", "local heating and cooling technicians"),
+                 ("our plumbers", "our technicians"), ("a local plumber", "a local technician"),
+                 ("the plumber", "the technician"), ("a plumber", "a technician"), ("plumbers", "technicians"),
+                 ("plumber", "technician"), ("plumbing problem", "heating or cooling problem"),
+                 ("plumbing", "heating and cooling")):
+        t = t.replace(a, b)
+    return t
+
+
+def _prompt_hvac() -> str:
+    s = SYSTEM_PROMPT
+    i, j = s.index("WHAT WE HELP WITH:"), s.index("IMAGES / ATTACHMENTS:")
+    s = s[:i] + (
+        "WHAT WE HELP WITH: furnaces (no heat, not turning on, flame goes out, strange noises, short cycling), "
+        "heat pumps, boilers and radiators, thermostats, air conditioners (not cooling, not turning on, leaking), "
+        "mini-splits, blowers, ducts and vents, tune-ups and cleanings, repairs and replacements. For anything "
+        "clearly NOT heating or cooling, say kindly that we focus on heating and cooling and send them to call only "
+        "if there is a heating or cooling part to the problem.\n\n"
+        "DO-IT-YOURSELF QUESTIONS: Do not give step-by-step repair instructions. If they smell gas or their carbon "
+        "monoxide alarm is going off, tell them in one short sentence to leave the house and call 911 or the gas "
+        "company first — safety comes first. Otherwise send them to call.\n\n") + s[j:]
+    i, j = s.index("REPLIES TO OUR FOLLOW-UP MESSAGES"), s.index("WHEN USER SAYS NOBODY ANSWERED")
+    s = s[:i] + (
+        "REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages, with the buttons "
+        "we offered; the person often answers by tapping a button). Answer what they picked in a warm, short way "
+        "and, unless they said it's already fixed or they don't need it, send them to call:\n"
+        "- \"Can I help you find a technician today?\" → Yes: great, call now. \"I have a question\": ask what it is.\n"
+        "- \"Were you able to reach us?\" → Yes: glad to hear it. No: encourage them to call now.\n"
+        "- \"Is it heating or cooling?\" → react to what they picked and send them to call.\n"
+        "- \"Is your home without heat right now?\" → Yes: show urgency, call now. No: send them to call.\n"
+        "- \"What time works best for you to call?\" → Now: call now. Later: fine, lines are open during business "
+        "hours. Tomorrow: confirm you'll write tomorrow.\n"
+        "- \"What happened when you called?\" → follow the NOBODY ANSWERED rule below.\n"
+        "- \"Would you like me to remind you tomorrow?\" → Yes: confirm in one sentence. \"I'll call now\": great.\n"
+        "- \"Do you still need a technician?\" → Yes: send them to call. \"All fixed\": congratulate them and say "
+        "goodbye (no call push).\n\n") + s[j:]
+    i, j = s.index("URGENCY SIGNALS"), s.index("GEOGRAPHIC COVERAGE")
+    s = s[:i] + (
+        "URGENCY SIGNALS — respond with more energy and urgency to call NOW:\n"
+        "- NO HEAT / FURNACE NOT WORKING / HOUSE COLD / KIDS OR ELDERLY AT HOME / FROZEN PIPES RISK: empathy + "
+        "strong urgency, a cold house gets worse fast; call us right away.\n"
+        "- BIG JOBS (furnace or AC replacement, new heat pump, new system, ductwork): show enthusiasm, this is exactly "
+        "the kind of job our technicians handle; call to talk about their case.\n\n") + s[j:]
+    s = s.replace("connects homeowners and renters in the United States with local plumbers",
+                  "connects homeowners and renters in the United States with local heating and cooling (HVAC) "
+                  "technicians")
+    return _a_hvac(s)
+
+
+SYSTEM_PROMPT_HVAC = _prompt_hvac()
+
+URGENCIA_HVAC = ["no heat", "not heating", "won't heat", "freezing", "house is cold", "so cold", "no hot air",
+                 "furnace won't", "furnace not", "furnace stopped", "furnace is out", "heat is out", "heater stopped",
+                 "carbon monoxide", "co alarm", "smell gas", "gas smell", "emergency", "urgent", "no ac",
+                 "not cooling", "sin calefacci", "urgente", "emergencia"]
+ALTO_VALOR_HVAC = ["new furnace", "replace", "replacement", "new system", "heat pump", "install", "installation",
+                   "new ac", "new unit", "ductwork", "mini split", "mini-split", "boiler"]
+NOTA_URGENCIA_HVAC = (
+    "HEATING EMERGENCY (no heat, furnace not working, cold house) or safety concern. Respond with empathy and STRONG "
+    "urgency and get them to call us right away. If they smell gas or a CO alarm is going off, tell them first to "
+    "leave the house and call 911 or the gas company. Never promise arrival times or same-day service.")
+NOTA_ALTO_VALOR_HVAC = (
+    "BIG HVAC JOB mentioned (furnace or AC replacement, heat pump, new system, ductwork). Show enthusiasm: this is "
+    "exactly the kind of job our technicians handle. Motivate them to call to talk about their case. No prices.")
+NOTA_IMAGEN_HVAC = (
+    "The user sent an image or photo. Do NOT mention that you cannot see it. Respond naturally as if they are "
+    "showing you a heating or cooling problem, and ask in one line what is going on or send them to call.")
+PRECIO_HVAC = "The cost depends on the job and your system, so the technician will give you the exact price when you call us 😊"
+CONTACTO_HVAC = _a_hvac(CONTACTO)
+ETIQUETAS |= {"HVAC", "Plumbing", "Urgencia / sin calefacción"}
+
+_REC_H = [(m, _a_hvac(t)) for m, t in _REC]
+_CIC_H = [
+    [(_z("🔥 Is your home without heat? One quick call connects you with a local heating technician. We're looking "
+         "forward to your call! 😊"), 30),
+     (_z("😊 Don't spend another cold night. Call us now, we're here to help!"), 90),
+     (_z("{saludo} 😊 Just a reminder: you can call us today and we'll connect you with a local heating and cooling "
+         "technician. 📞"), 22 * 60)],
+    [(_z("🌡️ Still having trouble with your heating? One call and we connect you with a technician near you."), 150),
+     (_z("📞 We're still here to help with your heating or cooling problem. Call us when you can!"), 390),
+     (_z("{saludo} 😊 Today is a good day to get your heat working again. Call us and we'll connect you with a local "
+         "technician."), 22 * 60)],
+    [(_z("🔥 A furnace that keeps shutting off usually gets worse. Give us a quick call and talk with a technician."),
+      210),
+     (_z("😊 Just a reminder: one call is all it takes to talk with a technician about your heating."), 330),
+     (_z("{saludo} 📞 Checking in about your heating. Call us today, we're here to help!"), 22 * 60)],
+    [(_z("📞 Get your heating looked at with just one call. We're waiting for you!"), 270),
+     (_z("⏰ Our lines are open now: it's a good time to call and talk with a technician."), 450),
+     (_z("{saludo} 😊 Remember you can call us today and we'll connect you with a technician near you. We're looking "
+         "forward to your call!"), 22 * 60)],
+]
+_PREG_H = dict(_PREG)
+_PREG_H.update({
+    30: ("Can I help you find a technician today? 😊", ["✅ Yes, please", "I have a question"]),
+    150: ("When do you need the technician? 📅", ["⚡ As soon as I can", "📅 This week", "🗓️ Later on"]),
+    210: ("Is it heating or cooling? 🌡️", ["🔥 Heating", "❄️ Cooling", "Something else"]),
+    270: ("Is your home without heat right now? 🥶", ["Yes, no heat", "No, not urgent"]),
+    22 * 60: ("Do you still need a technician? 🔧", ["✅ Yes", "All fixed"]),
+})
+_CIERRE_H = {k: (_a_hvac(v) if isinstance(v, str) else (_a_hvac(v[0]), v[1])) for k, v in _CIERRE.items()}
+_COMENT_H = [
+    "Yes, we can help! Call us now and we'll connect you with a local heating and cooling technician.",
+    "We work with HVAC technicians in many cities across the country. 📞 Give us a call and we'll gladly help you.",
+    "Call us now and tell us about your heating or cooling problem, we'll gladly help.",
+    "Hi! We work with technicians near your area. Call us and we'll connect you with one.",
+]
+MSG_HVAC = {
+    "TARJETA": _dos("📞 CALL NOW\nTap the button to talk with a local heating & cooling technician and enter your "
+                    "5-digit ZIP code when asked."),
+    "RECORDATORIOS": _dos(_REC_H),
+    "CICLOS": _dos(_CIC_H),
+    "PREGUNTAS": _dos(_PREG_H),
+    "PREGUNTAS_FINDE": {d: _dos(v) for d, v in _PREG_FINDE.items()},
+    "CIERRE": {"en": _CIERRE_H},
+    "ENCONTRO": {"en": "all fixed"},
+    "REINTENTO": MSG["REINTENTO"],
+    "RESCATE": _dos(_a_hvac(MSG["RESCATE"]["en"])),
+    "AVISO_APERTURA": _dos(_a_hvac(MSG["AVISO_APERTURA"]["en"])),
+    "COMENTARIOS": _dos(_COMENT_H),
+    "SALUDO_COMENTARIO": MSG["SALUDO_COMENTARIO"],
+}

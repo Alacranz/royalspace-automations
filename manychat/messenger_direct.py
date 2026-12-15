@@ -324,7 +324,7 @@ def _rescate_zip() -> None:
         if any(_cfg["sin_respuesta"](t or "") for t in textos):
             cuenta["falla_real"] += 1  # de verdad dijo que no le contestaron: eso lo resuelve un MB
             continue
-        rescate = _txt(pid, "RESCATE")
+        rescate = _txt(pid, "RESCATE", psid)
         idioma = idioma if idioma in rescate else "es"
         if not _enviar(pid, psid, rescate[idioma]):
             cuenta["error"] += 1
@@ -565,6 +565,14 @@ async def recibir(request: Request, tareas: BackgroundTasks):
                 texto = "[imagen o archivo adjunto]"
             if not psid or not _registrar(mid, page_id, psid):
                 continue  # reenvío de Meta: ya lo procesamos
+            if _es_plumbing(page_id):
+                # Plomería o HVAC: el anuncio del que vino (título) y, si es clara, lo que escribe la persona.
+                ref = ev.get("referral") or msg.get("referral") or pb.get("referral") or {}
+                ctx = ref.get("ads_context_data") or {}
+                if ref:
+                    _marcar_servicio(page_id, psid, " ".join(str(x) for x in (
+                        ctx.get("ad_title"), ref.get("ref"), ref.get("ad_id")) if x), "anuncio")
+                _marcar_servicio(page_id, psid, texto, "mensaje")
             print(f"[messenger] evento {canal} página {page_id} · de {hashlib.sha256(psid.encode()).hexdigest()[:8]} · "
                   f"modo {_modo(page_id)}", flush=True)
             # standby = otra app (ManyChat) controla la conversación: solo observamos, nunca respondemos
@@ -587,6 +595,10 @@ def _eco(page_id: str, ev: dict, msg: dict) -> None:
     """Si ManyChat le escribió a esta persona, ese chat sigue siendo suyo: no respondemos encima."""
     app = str(msg.get("app_id") or "")
     if app != APP_MANYCHAT:
+        if app and app != NUESTRA_APP and _es_plumbing(page_id):
+            # Saludo automático de la plantilla del anuncio (Meta): dice si el anuncio era de plomería o de HVAC.
+            _marcar_servicio(page_id, str((ev.get("recipient") or {}).get("id", "")), msg.get("text") or "",
+                             "saludo del anuncio", forzar=False)
         return
     psid = str((ev.get("recipient") or {}).get("id", ""))
     if not psid:
@@ -696,9 +708,14 @@ def _accion(page_id: str, psid: str, tipo: str) -> None:
             pass
 
 
-def _telefono(page_id: str, idioma: str) -> str:
-    """MESSENGER_PAGE_PHONES = {"<page_id>": "+18447750120"} o {"<page_id>": {"en": "+1…", "es": "+1…"}}."""
-    v = _json_env("MESSENGER_PAGE_PHONES").get(page_id)
+def _telefono(page_id: str, idioma: str, psid: str = "", servicio: str | None = None) -> str:
+    """MESSENGER_PAGE_PHONES = {"<page_id>": "+18447750120"} o {"<page_id>": {"en": "+1…", "es": "+1…"}}.
+    Chats de HVAC en la página de plomería: MESSENGER_HVAC_PHONES = {"<page_id>": "+1…"} (sin número: no hay tarjeta)."""
+    svc = servicio if servicio is not None else _servicio(page_id, psid)
+    if svc == plumbing.SERVICIO_HVAC:
+        v = _json_env("MESSENGER_HVAC_PHONES").get(page_id)
+    else:
+        v = _json_env("MESSENGER_PAGE_PHONES").get(page_id)
     if isinstance(v, dict):
         v = v.get(idioma) or v.get("en") or v.get("es")
     num = re.sub(r"\D", "", str(v or ""))
@@ -735,13 +752,13 @@ def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: st
     # Incluye las tarjetas que quedaron programadas antes de que empezara el cierre.
     if _cfg.get("aviso_feriado", lambda: "")():
         return False
-    tel = _telefono(page_id, idioma)
+    tel = _telefono(page_id, idioma, psid)
     if not tel:
         print(f"[messenger] sin teléfono configurado para la página {page_id}: no envío botón", flush=True)
         return False
     token = _token(page_id)
     titulo = f"({tel[2:5]}) {tel[5:8]}-{tel[8:]}"
-    cuerpo = texto or _txt(page_id, "TARJETA").get(idioma) or TARJETA_EN
+    cuerpo = texto or _txt(page_id, "TARJETA", psid).get(idioma) or TARJETA_EN
     try:
         r = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
             "recipient": {"id": psid}, "messaging_type": "RESPONSE",
@@ -767,7 +784,7 @@ _seq_ia: dict = {}
 
 def _tarjeta_suave(page_id: str, idioma: str) -> str:
     idioma = "en" if _es_plumbing(page_id) else (idioma if idioma in TARJETA_SUAVE else "es")
-    zip_ = plumbing.ZIP if _es_plumbing(page_id) else TARJETA_SUAVE_ZIP[idioma]
+    zip_ = plumbing.ZIP if _es_plumbing(page_id) else TARJETA_SUAVE_ZIP[idioma]  # igual para HVAC
     return f"{random.choice(TARJETA_SUAVE[idioma])}\n{zip_}"
 
 
@@ -797,7 +814,7 @@ def _mandar_tarjeta(page_id: str, psid: str, idioma: str, texto: str | None = No
     if _boton_llamar(page_id, psid, idioma, texto or ""):
         _metrica(page_id, "tarjetas")
         # Respaldo: a veces Meta no muestra el botón hasta recargar. El número en texto siempre se ve y se toca.
-        tel = _telefono(page_id, idioma)
+        tel = _telefono(page_id, idioma, psid)
         if tel:
             _enviar(page_id, psid, f"📞 ({tel[2:5]}) {tel[5:8]}-{tel[8:]}")
         with _cfg["get_conn"]() as c:
@@ -818,6 +835,22 @@ _COMENTARIOS = {
 
 def _modo_comentarios(page_id: str) -> str:
     return _json_env("MESSENGER_COMENTARIOS").get(page_id, "observar")
+
+
+_post_servicio: dict = {}
+
+
+def _servicio_publicacion(page_id: str, post_id: str, token: str | None) -> str:
+    """'hvac'/'plumbing' según el texto de la publicación o anuncio comentado (se guarda en memoria)."""
+    if not post_id or not token:
+        return ""
+    if post_id not in _post_servicio:
+        try:
+            r = requests.get(f"{GRAPH}/{post_id}", params={"fields": "message", "access_token": token}, timeout=10)
+            _post_servicio[post_id] = plumbing.clasificar((r.json() or {}).get("message") or "") if r.ok else ""
+        except Exception:
+            _post_servicio[post_id] = ""
+    return _post_servicio[post_id]
 
 
 def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
@@ -850,18 +883,22 @@ def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
     if modo != "responder":
         return
     token = _token(page_id)
-    tel = _telefono(page_id, idioma)
+    svc = None
+    if _es_plumbing(page_id):  # plomería o HVAC: por el comentario y, si no, por el texto de la publicación/anuncio
+        svc = plumbing.clasificar(texto) or _servicio_publicacion(page_id, str(v.get("post_id") or ""), token) \
+            or plumbing.SERVICIO_PLOMERIA
+    tel = _telefono(page_id, idioma, servicio=svc)
     if not token or not tel:
         print(f"[messenger] comentario sin token o teléfono para {page_id}", flush=True)
         return
     visible = f"({tel[2:5]}) {tel[5:8]}-{tel[8:]}"
     import random
-    publico = f"{random.choice(_txt(page_id, 'COMENTARIOS')[idioma])}\n{visible}"
+    publico = f"{random.choice(_txt(page_id, 'COMENTARIOS', servicio=svc)[idioma])}\n{visible}"
     r1 = requests.post(f"{GRAPH}/{cid}/comments", params={"access_token": token}, timeout=15,
                        data={"message": publico})
     r2 = requests.post(f"{GRAPH}/{cid}/likes", params={"access_token": token}, timeout=15)
     nombre = str(autor.get("name") or "").split(" ")[0]
-    saludo = _txt(page_id, "SALUDO_COMENTARIO")[idioma].replace("{nombre}", nombre).replace("  ", " ")
+    saludo = _txt(page_id, "SALUDO_COMENTARIO", servicio=svc)[idioma].replace("{nombre}", nombre).replace("  ", " ")
     r3 = requests.post(f"{GRAPH}/me/messages", params={"access_token": token}, timeout=15, json={
         "recipient": {"comment_id": cid}, "message": {"attachment": {"type": "template", "payload": {
             "template_type": "button", "text": saludo,
@@ -1090,15 +1127,15 @@ def _saludo(idioma: str) -> str:
     return "¡Buenos días!" if h < 12 else "¡Buenas tardes!" if h < 19 else "¡Buenas noches!"
 
 
-def _pregunta_del_dia(idioma: str, minutos: int, page_id: str = ""):
+def _pregunta_del_dia(idioma: str, minutos: int, page_id: str = "", psid: str = ""):
     """Pregunta con botones para este recordatorio, ajustada al día (hora del Este)."""
     try:
         from zoneinfo import ZoneInfo
         dia = __import__("datetime").datetime.now(ZoneInfo("America/New_York")).weekday()
     except Exception:
         dia = -1
-    return (_txt(page_id, "PREGUNTAS_FINDE").get(dia, {}).get(idioma, {}).get(minutos)
-            or _txt(page_id, "PREGUNTAS")[idioma].get(minutos))
+    return (_txt(page_id, "PREGUNTAS_FINDE", psid).get(dia, {}).get(idioma, {}).get(minutos)
+            or _txt(page_id, "PREGUNTAS", psid)[idioma].get(minutos))
 
 
 def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
@@ -1165,9 +1202,9 @@ def _estado_boton(page_id: str, psid: str, idioma: str, recordatorios: int) -> N
 def _flujo_cierre(page_id: str, psid: str, texto: str) -> bool:
     """Respuestas fijas a los botones del cierre. Devuelve True si el mensaje era uno de esos botones."""
     t = _texto_boton(texto)
-    for idioma, c in _txt(page_id, "CIERRE").items():
+    for idioma, c in _txt(page_id, "CIERRE", psid).items():
         cita, exp = [_texto_boton(o) for o in c["cita_q"][1]], [_texto_boton(o) for o in c["exp_q"][1]]
-        encontro = _txt(page_id, "ENCONTRO")[idioma]
+        encontro = _txt(page_id, "ENCONTRO", psid)[idioma]
         sid = f"fb:{page_id}:{psid}"
         if t not in (encontro, *cita, *exp):
             continue
@@ -1262,10 +1299,32 @@ _CICLOS = {
 }
 
 
-def _txt(page_id: str, nombre: str) -> dict:
-    """Textos del nicho de la página: plomería (Emma Taylor) o dental (el resto)."""
+def _servicio(page_id: str, psid: str = "") -> str:
+    """En la página de plomería (Emma Taylor) cada chat es 'plumbing' o 'hvac'. En las demás páginas: ''."""
+    if not _es_plumbing(page_id) or not psid:
+        return ""
+    with _cfg["get_conn"]() as c:
+        return plumbing.servicio_de(c, page_id, psid)
+
+
+def _marcar_servicio(page_id: str, psid: str, texto: str, fuente: str, forzar: bool = True) -> None:
+    if not _es_plumbing(page_id) or not psid:
+        return
+    svc = plumbing.clasificar(texto)
+    if not svc:
+        return
+    with _cfg["get_conn"]() as c:
+        cambio = plumbing.guardar_servicio(c, page_id, psid, svc, fuente, forzar)
+    if cambio:
+        print(f"[messenger] chat {hashlib.sha256(psid.encode()).hexdigest()[:8]} → servicio {svc} (por {fuente})",
+              flush=True)
+
+
+def _txt(page_id: str, nombre: str, psid: str = "", servicio: str | None = None) -> dict:
+    """Textos del nicho de la página: plomería/HVAC (Emma Taylor, según el chat) o dental (el resto)."""
     if _es_plumbing(page_id):
-        return plumbing.MSG[nombre]
+        svc = servicio if servicio is not None else _servicio(page_id, psid)
+        return (plumbing.MSG_HVAC if svc == plumbing.SERVICIO_HVAC else plumbing.MSG)[nombre]
     return {"TARJETA": {"es": TARJETA_ES, "en": TARJETA_EN}, "RECORDATORIOS": _RECORDATORIOS, "CICLOS": _CICLOS,
             "PREGUNTAS": _PREGUNTAS, "PREGUNTAS_FINDE": _PREGUNTAS_FINDE, "CIERRE": _CIERRE,
             "ENCONTRO": {"es": "ya encontré", "en": "found one already"}, "REINTENTO": _REINTENTO,
@@ -1309,11 +1368,11 @@ def _prueba_recordatorio() -> None:
         except Exception:
             continue
         if nombre in n:
-            idioma = idioma if idioma in _txt(page_id, "RECORDATORIOS") else "es"
-            minutos, texto = _txt(page_id, "RECORDATORIOS")[idioma][1]
+            idioma = idioma if idioma in _txt(page_id, "RECORDATORIOS", psid) else "es"
+            minutos, texto = _txt(page_id, "RECORDATORIOS", psid)[idioma][1]
             ok = _boton_llamar(page_id, psid, idioma, texto)
             time.sleep(2)
-            ok2 = _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS")[idioma][minutos])
+            ok2 = _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS", psid)[idioma][minutos])
             print(f"[messenger] PRUEBA recordatorio a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
                   f"(página {page_id}): tarjeta={ok} botones={ok2}", flush=True)
             with _cfg["get_conn"]() as c:
@@ -1356,7 +1415,7 @@ def _avisar_apertura() -> None:
     for page_id, psid, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
             continue
-        aviso = _txt(page_id, "AVISO_APERTURA")
+        aviso = _txt(page_id, "AVISO_APERTURA", psid)
         idioma = idioma if idioma in aviso else "es"
         enviado = _boton_llamar(page_id, psid, idioma, aviso[idioma])
         with _cfg["get_conn"]() as c:
@@ -1419,7 +1478,7 @@ def _enviar_reintentos(ahora: int) -> None:
         dentro = ahora - (ult or 0) < 23 * 3600 + 1800
         enviado = False
         if dentro and _modo(page_id) == "responder" and not _otra_app_reciente(page_id, psid):
-            reintento = _txt(page_id, "REINTENTO")
+            reintento = _txt(page_id, "REINTENTO", psid)
             idioma = idioma if idioma in reintento else "es"
             enviado = _boton_llamar(page_id, psid, idioma, reintento[idioma])
             _metrica(page_id, "reintentos" if enviado else _fallo(page_id, psid))
@@ -1446,7 +1505,7 @@ def _enviar_recordatorios() -> None:
     for page_id, psid, n, ult, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
             continue
-        recs, ciclos = _txt(page_id, "RECORDATORIOS"), _txt(page_id, "CICLOS")
+        recs, ciclos = _txt(page_id, "RECORDATORIOS", psid), _txt(page_id, "CICLOS", psid)
         idioma = idioma if idioma in recs else "es"
         pasados = ahora - ult
         if pasados > 23 * 3600 + 1800:
@@ -1469,7 +1528,7 @@ def _enviar_recordatorios() -> None:
         if enviado:
             _metrica(page_id, f"recordatorio_{k + 1}")
             _metrica(page_id, f"ciclo_{v + 1}")
-            pregunta = _pregunta_del_dia(idioma, clave, page_id)
+            pregunta = _pregunta_del_dia(idioma, clave, page_id, psid)
             if pregunta:
                 time.sleep(2)
                 if _preguntar(page_id, psid, *pregunta):
@@ -1663,11 +1722,11 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
     # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
     if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
         lp = "en" if _es_plumbing(page_id) else "es"
-        for minutos, txt in _txt(page_id, "RECORDATORIOS")[lp]:
+        for minutos, txt in _txt(page_id, "RECORDATORIOS", psid)[lp]:
             _boton_llamar(page_id, psid, lp, txt.replace("{saludo}", _saludo(lp)), _landing(page_id, lp))
             time.sleep(1.5)
-            if minutos in _txt(page_id, "PREGUNTAS")[lp]:
-                _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS")[lp][minutos])
+            if minutos in _txt(page_id, "PREGUNTAS", psid)[lp]:
+                _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS", psid)[lp][minutos])
                 time.sleep(1.5)
             break  # solo el primero (los botones solo se ven en el último mensaje)
         print(f"[messenger] PRUEBA BOTONES enviada a {hashlib.sha256(psid.encode()).hexdigest()[:8]}", flush=True)
