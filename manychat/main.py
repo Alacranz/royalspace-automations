@@ -635,6 +635,25 @@ def normalize_text(text: str) -> str:
 INVITA_LLAMAR_RE = re.compile(r"(\bcall|\bring us|\bdial|tap the button|ll[aá]m|\bmarca|bot[oó]n)", re.IGNORECASE)
 
 
+# La persona lo deja para más adelante (2026-12-15: "when it gets to spring" recibía "CALL NOW").
+# Lejos (primavera, el mes que viene, después de las fiestas): sin botón y sin recordatorios hasta que vuelva a escribir.
+# Cerca ("ahora no", "más tarde"): sin botón en esta respuesta; los recordatorios siguen.
+DIFERIR_LEJOS_RE = re.compile(
+    r"(next (week|month|year)|after (the )?(holidays|christmas|new year)|new year|\b(spring|summer|fall)\b"
+    r"|in (a few|a couple of|a couple|couple of|few|\d+) (weeks|months)|\b(january|february|march|april)\b"
+    r"|some ?other time|another time|not (ready|anytime soon)|m[aá]s adelante|despu[eé]s de (las fiestas|navidad|a[nñ]o nuevo)"
+    r"|(la|el) (pr[oó]xim[oa]|otr[oa]) (semana|mes|a[nñ]o)|el a[nñ]o que viene|en (enero|febrero|marzo|abril)\b"
+    r"|en (unas|unos|un par de) (semanas|meses))", re.IGNORECASE)
+DIFERIR_CERCA_RE = re.compile(
+    r"(\bnot (right )?now\b|\bnot yet\b|maybe later|\blater\b|ahora no|ahorita no|todav[ií]a no|por ahora no"
+    r"|m[aá]s tarde|en un rato|luego te|despu[eé]s llamo)", re.IGNORECASE)
+NOTA_DIFERIR = (
+    "The user is postponing (not now / later / another season). Do NOT push them to call now and do NOT mention "
+    "the phone or the button. Reply in 1-2 warm sentences: totally fine, we'll be here whenever they're ready. "
+    "No questions."
+)
+
+
 def is_opt_out(text: str, plomeria: bool = False) -> bool:
     normalized = normalize_text(text)
     if plomeria:
@@ -1217,6 +1236,12 @@ def responder(req: ChatRequest) -> dict:
 
     if approx_zip_note:
         context_parts.append(approx_zip_note)
+    _norm_dif = normalize_text(text)
+    diferido_lejos = bool(DIFERIR_LEJOS_RE.search(_norm_dif)) and not is_pain
+    diferido_cerca = (not diferido_lejos and bool(DIFERIR_CERCA_RE.search(_norm_dif)) and not is_pain
+                      and not re.search(r"later today|m[aá]s tarde hoy", _norm_dif))
+    if diferido_lejos or diferido_cerca:
+        context_parts.append(NOTA_DIFERIR)
 
     if is_pain and es_pl:
         context_parts.append(plumbing.NOTA_URGENCIA)
@@ -1392,7 +1417,7 @@ def responder(req: ChatRequest) -> dict:
     fuera_de_servicio = bool(FUERA_USA_RE.search(norm) or SIN_SERVICIO_RESP_RE.search(normalize_text(reply)))
     pidiendo_zip      = False  # 2026-12-09: ya no se pide el ZIP por falla; se invita a reintentar
     ya_resuelto       = bool(YA_RESUELTO_RE.search(norm) or (es_pl and plumbing.YA_RESUELTO_RE.search(norm)))
-    sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto
+    sin_boton         = fuera_de_servicio or pidiendo_zip or ya_resuelto or diferido_lejos
 
     return {
         "response":     reply,
@@ -1418,9 +1443,9 @@ def responder(req: ChatRequest) -> dict:
         "abierto":      is_business_hours(nicho=nicho),
         # Para messenger_direct: sin botón ni recordatorios hasta que la persona vuelva a escribir.
         "boton":        not sin_boton,
-        "invita_llamar": bool(INVITA_LLAMAR_RE.search(reply or "")),
+        "invita_llamar": bool(INVITA_LLAMAR_RE.search(reply or "")) and not diferido_cerca,
         "motivo_sin_boton": ("fuera_de_servicio" if fuera_de_servicio else "pidiendo_zip" if pidiendo_zip
-                             else "ya_resuelto" if ya_resuelto else ""),
+                             else "ya_resuelto" if ya_resuelto else "diferido" if diferido_lejos else ""),
     }
 
 
