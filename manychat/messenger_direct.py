@@ -788,7 +788,7 @@ _seq_ia: dict = {}
 def _tarjeta_suave(page_id: str, idioma: str) -> str:
     idioma = "en" if _es_plumbing(page_id) else (idioma if idioma in TARJETA_SUAVE else "es")
     zip_ = plumbing.ZIP if _es_plumbing(page_id) else TARJETA_SUAVE_ZIP[idioma]  # igual para HVAC
-    return f"{random.choice(TARJETA_SUAVE[idioma])}\n{zip_}"
+    return f"{random.choice(TARJETA_SUAVE[idioma])}\n{zip_}" if zip_ else random.choice(TARJETA_SUAVE[idioma])
 
 
 def _programar_tarjeta(page_id: str, psid: str, idioma: str, texto: str | None = None) -> None:

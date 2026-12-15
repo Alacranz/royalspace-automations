@@ -67,7 +67,7 @@ BEHAVIOR RULES:
 - ONE QUESTION RULE: Never ask more than one question at a time.
 - AFTER REDIRECTING TO CALL: do NOT follow up with another question. The goal is complete.
 - Always end encouraging them to call us. The phone number is shown automatically with a button — your role is only to motivate them to call.
-- When they call, they must enter their 5-digit ZIP code when the line asks for it. When you send them to call, you may remind them briefly ("enter your 5-digit ZIP code when asked"), but NEVER ask them to send the ZIP code in the chat.
+- Do NOT mention the ZIP code at all (the phone line takes care of it). Never ask them to send the ZIP code in the chat.
 - NOT INTERESTED RULE (absolute): if the person says they are not interested, don't need it, or shows any annoyance, do NOT insist and do NOT invite them to call. Reply once, very briefly and politely ("No problem, we won't bother you. Take care!"), and never repeat apologies or keep the conversation going.
 - WILL FIX IT THEMSELVES: if they say they'll fix it on their own, don't argue. Say "No problem!" and that if they ever need a hand, they can call us anytime — we're leaving our number for them. Keep it to 1-2 sentences, no questions.
 - If the person has already solved the problem or no longer needs help, thank them warmly and say goodbye.
@@ -128,8 +128,8 @@ YA_RESUELTO_RE = re.compile(
 NOTA_SIN_RESPUESTA = (
     "NO CONNECTION / LINE BUSY: The user says nobody answered, the call dropped, didn't go through or the line was "
     "busy. In 1-2 short sentences: apologize warmly, explain that at some moments the lines get busy because many "
-    "people are calling, and ask them to try again in 10-15 minutes using the button and to enter their full 5-digit ZIP "
-    "code when asked. Do NOT ask for their phone or zip in the chat, and do NOT say our team will contact or call them."
+    "people are calling, and ask them to try again in 10-15 minutes using the button."
+    " Do NOT ask for their phone or zip in the chat, and do NOT say our team will contact or call them."
 )
 NOTA_URGENCIA = (
     "ACTIVE PLUMBING EMERGENCY (leak, flooding, burst pipe, sewage, no water). Respond with empathy and STRONG "
@@ -151,14 +151,14 @@ NOTA_ESPANOL = (
 )
 PRECIO = "The cost depends on the job and your home, so the plumber will give you the exact price when you call us 😊"
 CONTACTO = ("We don't make outgoing calls, but you can call us directly with the button and we'll connect you with a "
-            "plumber 📞 Enter your 5-digit ZIP code when asked.")
+            "plumber 📞")
 
 
 # ── Textos de Messenger para plomería (tarjeta, recordatorios, preguntas con botones, cierre, comentarios) ──
 # Mismo esquema que dental: 3 recordatorios (30 min, 90 min, 22 h), 4 juegos que rotan por ciclo, pregunta con
 # botones después de cada uno (al tocar un botón se reabre la ventana de 24 h). Botones: máx. 3 y 20 caracteres.
 # Sin precios ni garantías (Lead Smart). Todo en inglés; "es" apunta a lo mismo por si un chat quedó guardado así.
-TARJETA = "📞 CALL NOW\nTap the button to talk with a local plumber and enter your 5-digit ZIP code when asked."
+TARJETA = "📞 CALL NOW\nTap the button to talk with a local plumber."
 
 _REC = [
     (30, "📞 Remember, one quick call connects you with a local plumber. We're looking forward to your call! 😊"),
@@ -223,11 +223,11 @@ _COMENT = [
 ]
 
 
-ZIP = "Enter your 5-digit ZIP code when asked."  # la línea de Lead Smart pide el ZIP (Edwar, 2026-12-14)
+ZIP = ""  # Edwar 2026-12-15: sin mención del ZIP (menos texto); antes "Enter your 5-digit ZIP code when asked."  # la línea de Lead Smart pide el ZIP (Edwar, 2026-12-14)
 
 
 def _z(t: str) -> str:
-    return f"{t} {ZIP}"
+    return f"{t} {ZIP}" if ZIP else t
 
 
 _REC = [(m, _z(t)) for m, t in _REC]
@@ -248,8 +248,7 @@ MSG = {
     "PREGUNTAS_FINDE": {d: _dos(v) for d, v in _PREG_FINDE.items()},
     "CIERRE": {"en": _CIERRE},
     "ENCONTRO": {"en": "all fixed"},
-    "REINTENTO": _dos("You can try again now! 😊 The lines free up every few minutes. Tap the button to call us and "
-                      "enter your full 5-digit ZIP code when asked."),
+    "REINTENTO": _dos("You can try again now! 😊 The lines free up every few minutes. Tap the button to call us."),
     "RESCATE": _dos(_z("Thanks for your patience! 😊 We can help you: call us now and we'll connect you with a "
                        "local plumber.")),
     "AVISO_APERTURA": _dos(_z("Hi! 😊 We're open now. Give us a call and we'll connect you with a local plumber.")),
@@ -421,8 +420,7 @@ _COMENT_H = [
     "Hi! We work with technicians near your area. Call us and we'll connect you with one.",
 ]
 MSG_HVAC = {
-    "TARJETA": _dos("📞 CALL NOW\nTap the button to talk with a local heating & cooling technician and enter your "
-                    "5-digit ZIP code when asked."),
+    "TARJETA": _dos("📞 CALL NOW\nTap the button to talk with a local heating & cooling technician."),
     "RECORDATORIOS": _dos(_REC_H),
     "CICLOS": _dos(_CIC_H),
     "PREGUNTAS": _dos(_PREG_H),
