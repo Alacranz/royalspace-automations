@@ -21,6 +21,7 @@ Actions:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -1501,6 +1502,45 @@ def responder(req: ChatRequest) -> dict:
     }
 
 
+# ── Moderación de comentarios (2026-12-16) ───────────────────────────────────
+MODERAR_PROMPT = """You moderate public comments on Facebook ads of a home-services / dental referral business
+(the ad says to call or message us). Decide if a comment should be HIDDEN so it does not distract other people.
+
+HIDE ("ocultar") when the comment is:
+- insulting, offensive, profanity, hateful, sexual or harassing;
+- mocking or trolling the ad or the person in it (jokes, "scam", "fake", "AI", "bot", "lol" ridicule, memes);
+- flirting or comments about the woman's looks;
+- spam, links, self-promotion, other businesses or competitors, crypto, giveaways;
+- political, religious or completely unrelated topics;
+- saying they are not interested, complaining about seeing the ad, or negative with no service request.
+
+KEEP ("mantener") when the comment:
+- asks a question about the service, price, area, schedule, language or how to contact;
+- describes a problem they have or says they need help / are interested ("info", "yes", "me", "how much");
+- tags a friend or family member (sharing), or is positive / thankful;
+- is unclear or neutral. When in doubt, KEEP.
+
+Reply with JSON only: {"accion": "ocultar" or "mantener", "motivo": "<max 6 words>"}"""
+
+
+def moderar_comentario(texto: str) -> dict:
+    """Decide si un comentario de anuncio se oculta. Ante cualquier duda o error: mantener."""
+    t = (texto or "").strip()
+    if not t:
+        return {"accion": "mantener", "motivo": "sin texto"}
+    try:
+        r = _client.messages.create(model="claude-haiku-4-5-20251001", max_tokens=60, system=MODERAR_PROMPT,
+                                    messages=[{"role": "user", "content": t[:600]}])
+        log_tokens(r.usage.input_tokens, r.usage.output_tokens)
+        m = re.search(r"\{.*\}", r.content[0].text, re.S)
+        d = json.loads(m.group(0)) if m else {}
+        if d.get("accion") == "ocultar":
+            return {"accion": "ocultar", "motivo": str(d.get("motivo") or "")[:60]}
+    except Exception as e:
+        print(f"[moderar] error: {type(e).__name__}", flush=True)
+    return {"accion": "mantener", "motivo": ""}
+
+
 # Messenger directo (sin ManyChat) — ver manychat/messenger_direct.py
 try:
     from manychat import messenger_direct  # noqa: E402  (uvicorn manychat.main:app)
@@ -1510,7 +1550,8 @@ messenger_direct.configurar(responder=responder, chat_request=ChatRequest, get_c
                             detectar_idioma=detect_language, abierto=is_business_hours,
                             proxima_apertura=get_next_open_label, aviso_feriado=aviso_feriado,
                             es_baja=is_opt_out,
-                            sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))))
+                            sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))),
+                            moderar=moderar_comentario)
 app.include_router(messenger_direct.router)
 try:
     from manychat import landing_hvac  # noqa: E402

@@ -67,8 +67,8 @@ def _algo_abierto() -> bool:
 
 
 def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=None, proxima_apertura=None,
-               aviso_feriado=None, es_baja=None, sin_respuesta=None) -> None:
-    _cfg.update(responder=responder, chat_request=chat_request, get_conn=get_conn,
+               aviso_feriado=None, es_baja=None, sin_respuesta=None, moderar=None) -> None:
+    _cfg.update(moderar=moderar,responder=responder, chat_request=chat_request, get_conn=get_conn,
                 sin_respuesta=sin_respuesta or (lambda texto: False),
                 detectar_idioma=detectar_idioma, abierto=abierto or (lambda: True),
                 proxima_apertura=proxima_apertura or (lambda lang="es": "mañana"),
@@ -856,15 +856,46 @@ def _servicio_publicacion(page_id: str, post_id: str, token: str | None) -> str:
     return _post_servicio[post_id]
 
 
+def _moderar(page_id: str, cid: str, texto: str) -> bool:
+    """Oculta comentarios ofensivos, de burla, spam o sin interés (también respuestas a otros comentarios).
+    MESSENGER_MODERAR: "ocultar" (por defecto: solo lo ven su autor y sus amigos), "eliminar" o "no".
+    Devuelve True si el comentario se quitó de la vista."""
+    modo = (os.environ.get("MESSENGER_MODERAR") or "ocultar").strip().lower()
+    fn = _cfg.get("moderar")
+    if modo not in ("ocultar", "eliminar") or not fn or not texto:
+        return False
+    d = fn(texto)
+    if d.get("accion") != "ocultar":
+        return False
+    token = _token(page_id)
+    if not token:
+        return False
+    try:
+        if modo == "eliminar":
+            r = requests.delete(f"{GRAPH}/{cid}", params={"access_token": token}, timeout=15)
+        else:
+            r = requests.post(f"{GRAPH}/{cid}", params={"access_token": token}, timeout=15, data={"is_hidden": "true"})
+    except Exception as e:
+        print(f"[messenger] moderación: {type(e).__name__}", flush=True)
+        return False
+    ok = r.status_code == 200
+    _metrica(page_id, f"comentarios_{'eliminados' if modo == 'eliminar' else 'ocultos'}" if ok else "error_moderacion")
+    print(f"[messenger] comentario en {page_id} {'eliminado' if modo == 'eliminar' else 'oculto'}"
+          f"={ok} ({d.get('motivo')}){'' if ok else ' ' + r.text[:150]}", flush=True)
+    return ok
+
+
 def _comentario(page_id: str, v: dict, forzar: bool = False) -> None:
     cid = str(v.get("comment_id") or "")
     autor = v.get("from") or {}
     if not cid or str(autor.get("id")) == page_id:
         return  # respuestas de la propia página
-    if v.get("parent_id") and v.get("post_id") and v["parent_id"] != v["post_id"]:
-        return  # solo comentarios de primer nivel (igual que ManyChat)
     if not forzar and not _registrar(f"c:{cid}", page_id, str(autor.get("id") or cid)):
         return  # Meta reenvió el mismo comentario
+    if not forzar and _moderar(page_id, cid, (v.get("message") or "").strip()):
+        return  # ofensivo, burla o sin interés: se ocultó y no se contesta
+    if v.get("parent_id") and v.get("post_id") and v["parent_id"] != v["post_id"]:
+        return  # solo se contestan comentarios de primer nivel (igual que ManyChat)
     if not forzar and _modo_comentarios(page_id) == "responder" and not _abierto(page_id):
         with _cfg["get_conn"]() as c:
             c.execute("CREATE TABLE IF NOT EXISTS fb_cola_coment (cid TEXT PRIMARY KEY, page_id TEXT, v TEXT, ts INTEGER)")
