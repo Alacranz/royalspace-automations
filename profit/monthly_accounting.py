@@ -16,7 +16,7 @@ Columnas hoja "2026":
   C  Adspent       — gasto Meta (negativo)
   D  Adspent 50%   = C*50%
   E  Profit        = B+D
-  F  Spent/plus    = 'Week 2026'!M[última semana mes anterior]
+  F  Spent/plus    = 'Week 2026'!K[última semana mes anterior]
   G  Spent         — VACÍO (manual: penalizaciones asistencia, etc.)
   H  Profit/Loss   = E+F+G  (sin prime)
   I  Royal Prime   — calculado según tabla de revenue
@@ -81,7 +81,7 @@ COL_REVENUE          = 2   # B
 COL_ADSPENT          = 3   # C
 COL_ADSPENT50        = 4   # D
 COL_PROFIT           = 5   # E
-COL_SPENTPLUS        = 6   # F  ← 'Week 2026'!M[row]
+COL_SPENTPLUS        = 6   # F  ← 'Week 2026'!K[row] (Future debt)
 COL_SPENT            = 7   # G  ← vacío/manual
 COL_PROFITLOSS_NOPRIME = 8 # H  = E+F+G
 COL_ROYALPRIME       = 9   # I
@@ -235,7 +235,7 @@ def fetch_meta_spends(year: int, month: int, mb_config: dict) -> dict[str, float
 def find_prev_month_pagado_rows(ws_weekly, year: int, month: int) -> dict[str, int]:
     """
     Busca en 'Week 2026' los rows de cada MB en la ÚLTIMA semana del mes anterior.
-    Retorna {sheet_name → row_number} para usar en la fórmula F = 'Week 2026'!M[row].
+    Retorna {sheet_name → row_number} para usar en la fórmula F = 'Week 2026'!K[row].
 
     Col M en la hoja semanal = COL_PAGADO (pagado, columna 13).
     """
@@ -384,7 +384,7 @@ def build_table(
         # F: referencia a pagado (col M=13) de la última semana del mes anterior
         weekly_row = prev_weekly_rows.get(mb["name"])
         if weekly_row:
-            f_val = f"='Week 2026'!M{weekly_row}"
+            f_val = f"='Week 2026'!K{weekly_row}"  # K = Future debt de la última semana del mes anterior
         else:
             f_val = ""
 
