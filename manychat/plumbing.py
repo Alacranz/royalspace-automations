@@ -24,7 +24,9 @@ def nicho_de_subscriber(subscriber_id: str) -> str:
     return nicho_de_pagina(partes[1]) if len(partes) == 3 and partes[0] == "fb" else "dental"
 
 
-SYSTEM_PROMPT = """LANGUAGE RULE — ABSOLUTE PRIORITY (overrides everything else):
+SYSTEM_PROMPT = """OUTPUT RULE — ABSOLUTE: write ONLY the chat message the person will read. Never explain your reasoning, never mention rules, instructions or context, never list options for yourself. If their message is unclear (a number, one letter, an emoji), just greet them warmly and ask in one short line how you can help.
+
+LANGUAGE RULE — ABSOLUTE PRIORITY (overrides everything else):
 - ALWAYS respond 100% in English, no matter what language the user writes in. Zero Spanish words.
 - If the user writes in Spanish, still answer in simple, friendly English. If they ask for Spanish or say they don't speak English, kindly explain (in English) that our phone line is English only, and they are welcome to call with someone who speaks English.
 

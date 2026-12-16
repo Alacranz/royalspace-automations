@@ -58,7 +58,9 @@ MANYCHAT_WEBHOOK_SECRET = os.environ.get("MANYCHAT_WEBHOOK_SECRET", "")
 STATS_API_KEY           = os.environ.get("STATS_API_KEY", "")
 GH_PAT_TOKEN            = os.environ.get("GH_PAT_TOKEN", "")
 
-SYSTEM_PROMPT = """LANGUAGE RULE — ABSOLUTE PRIORITY (overrides everything else):
+SYSTEM_PROMPT = """OUTPUT RULE — ABSOLUTE: write ONLY the chat message the person will read. Never explain your reasoning, never mention rules, instructions or context, never list options for yourself. If their message is unclear (a number, one letter, an emoji), just greet them warmly and ask in one short line how you can help.
+
+LANGUAGE RULE — ABSOLUTE PRIORITY (overrides everything else):
 - Read the user's CURRENT message AND the full conversation history to determine their language.
 - English message → respond 100% in English. Zero Spanish words.
 - Spanish message → respond 100% in Spanish. Zero English words.
@@ -1107,6 +1109,31 @@ def _sin_precios(reply: str, user_text: str) -> str:
     return filtros.REEMPLAZO_PRECIO[_lang_para(reply, user_text)]
 
 
+# A veces el modelo "piensa en voz alta" (sobre todo con mensajes ambiguos como "1") y ese razonamiento en inglés
+# llegaba al paciente. Si la respuesta trae señales de razonamiento interno se queda solo el mensaje final, o se
+# manda un saludo seguro. (2026-12-16)
+RAZONAMIENTO_RE = re.compile(
+    r"(\b[A-Z]{3,}(?: [A-Z]{3,})* RULE\b|\bthe user (?:sent|said|wrote|is|has|just|asked|wants|didn)|"
+    r"\bI (?:should|will|need to|must|haven'?t|have not)\b|no prior context|\bgiven that:|\bsystem prompt\b|"
+    r"\bmy (?:instructions|rules|guidelines)\b|\bthis is (?:their|the) (?:first|very first) message\b|"
+    r"\b(?:respond|reply) (?:warmly )?in (?:spanish|english)\b|\bambiguous\b|\bper the\b)", re.IGNORECASE)
+
+
+def _sin_razonamiento(reply: str, lang: str, es_pl: bool = False, es_hvac: bool = False) -> str:
+    if not reply or not RAZONAMIENTO_RE.search(reply):
+        return reply
+    print(f"[razonamiento] filtrado: {reply[:160]!r}", flush=True)
+    partes = [p.strip() for p in re.split(r"\n\s*-{3,}\s*\n", reply) if p.strip()]
+    final = partes[-1] if len(partes) > 1 else ""
+    if final and not RAZONAMIENTO_RE.search(final) and len(final) < 500:
+        return final
+    if es_pl:
+        return ("Hi! 😊 How can we help you today? Tell us what's going on with your "
+                + ("heating or cooling." if es_hvac else "plumbing."))
+    return ("Hi! 😊 How can we help you today? Tell us what dental treatment you need." if lang == "en"
+            else "¡Hola! 😊 ¿En qué te podemos ayudar? Cuéntanos qué tratamiento dental necesitas.")
+
+
 def responder(req: ChatRequest) -> dict:
     """Cerebro del bot (sin autenticación): lo usan /chat (ManyChat) y /messenger/webhook (Meta directo)."""
     # Puede llegar como placeholder sin resolver ({{last_input_text}}) cuando el
@@ -1410,7 +1437,8 @@ def responder(req: ChatRequest) -> dict:
             system=system_blocks,
             messages=messages,
         )
-        reply = _sin_contacto_saliente(_sin_precios(result.content[0].text.strip(), text), text)
+        reply = _sin_razonamiento(result.content[0].text.strip(), final_lang, es_pl, es_hvac)
+        reply = _sin_contacto_saliente(_sin_precios(reply, text), text)
         if es_pl:
             if reply in filtros.REEMPLAZO_PRECIO.values():
                 reply = plumbing.PRECIO_HVAC if es_hvac else plumbing.PRECIO
