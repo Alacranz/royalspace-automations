@@ -17,7 +17,7 @@ Lógica:
   3. Si es la última semana del mes:
      - Calcula Royal Prime (payout acumulado del mes desde Ringba).
      - Lee penalizaciones de asistencia desde hoja "SISTEMA_DATOS".
-     - Escribe tabla mensual en hoja "2026".
+     - (La tabla mensual de la hoja "2026" la hace aparte monthly_accounting.py / "Calcular Mes".)
   4. Envía confirmación a Discord #mod.
 """
 from __future__ import annotations
@@ -975,7 +975,6 @@ def main() -> None:
     royal_prime_map   : dict[str, float] = {}
     attendance_map    : dict[str, float] = {}
     payouts_monthly   : dict[str, float] = {}
-    spends_monthly    : dict[str, float] = {}
 
     spreadsheet = get_spreadsheet()
 
@@ -983,14 +982,9 @@ def main() -> None:
         year  = d_fin.year
         month = d_fin.month
         m_start_utc, m_end_utc = month_utc_range(year, month)
-        m_since = EST.localize(datetime(year, month, 1)).strftime("%Y-%m-%d")
-        m_until = until_str
 
         print("Consultando Ringba (monthly para Royal Prime)...")
         payouts_monthly = fetch_ringba_payouts(m_start_utc, m_end_utc)
-
-        print("Consultando Meta (monthly para tabla mensual)...")
-        spends_monthly = fetch_meta_spends(m_since, m_until, mb_config)
 
         prime_table = read_royal_prime_table(spreadsheet)
         print(f"Tabla Royal Prime: {prime_table}")
@@ -1055,35 +1049,12 @@ def main() -> None:
     apply_formatting(spreadsheet, ws, start_row, header_colors)
     print("Formato aplicado")
 
-    # ── 7. Tabla mensual en "2026" (solo última semana) ────────────────────────
-    if last_week:
-        year  = d_fin.year
-        month = d_fin.month
-        import locale
-        month_names = {
-            1: "enero", 2: "febrero", 3: "marzo", 4: "abril",
-            5: "mayo", 6: "junio", 7: "julio", 8: "agosto",
-            9: "septiembre", 10: "octubre", 11: "noviembre", 12: "diciembre",
-        }
-        month_label = f"{month_names[month].capitalize()} {year}"
-
-        monthly_mb = []
-        for mb in MB_ORDER:
-            cfg     = mb_config.get(mb["config_display"]) or {}
-            pub_key = normalize_name(cfg.get("publisher_name") or "")
-            ad_id   = cfg.get("facebook_ad_account_id") or ""
-            monthly_mb.append({
-                "name":               mb["sheet_name"],
-                "payout":             payouts_monthly.get(pub_key, 0.0),
-                "spend":              spends_monthly.get(ad_id, 0.0),
-                "attendance_penalty": attendance_map.get(mb["sheet_name"], ""),
-                "royal_prime":        royal_prime_map.get(mb["sheet_name"], ""),
-            })
-
-        write_monthly_table(spreadsheet, month_label, monthly_mb, year, month)
+    # ── 7. La tabla mensual de "2026" ya NO se escribe aquí (2026-12-16): la hacía mal (#REF!).
+    #       Para el mes se usa el workflow aparte "Contabilidad — Calcular Mes" (profit/monthly_accounting.py).
 
     # ── 8. Confirmación Discord ────────────────────────────────────────────────
-    suffix = "\n📅 Tabla mensual también actualizada en '2026'." if last_week else ""
+    suffix = ("\n📅 Es la última semana del mes: corre también **Calcular Mes** para la tabla mensual."
+              if last_week else "")
     msg = (
         f"✅ **Contabilidad completada: {week_label}**\n"
         f"Revisa el Sheet para verificar los datos.{suffix}"
