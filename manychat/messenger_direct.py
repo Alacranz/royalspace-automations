@@ -103,6 +103,7 @@ def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=
     threading.Thread(target=_bucle_oficina, daemon=True).start()
     threading.Thread(target=_inventario_y_limpieza, daemon=True).start()
     threading.Thread(target=_crear_etiquetas_base, daemon=True).start()
+    threading.Thread(target=_bucle_unificar_etiquetas, daemon=True).start()
     threading.Thread(target=_rehacer_idiomas, daemon=True).start()
     threading.Thread(target=_rescate_zip, daemon=True).start()
 
@@ -186,14 +187,24 @@ def _etiquetas_base(page_id: str) -> set:
     return plumbing.ETIQUETAS if _es_plumbing(page_id) else ETIQUETAS_DENTAL
 
 
+_lista_incompleta: dict = {}  # page_id -> True si la última lectura de etiquetas falló a medias
+
+
 def _etiquetas_de(page_id: str) -> list[dict]:
     token, out, url = _token(page_id), [], f"{GRAPH}/me/custom_labels"
     params = {"access_token": token, "fields": "page_label_name", "limit": 100}
+    _lista_incompleta[page_id] = not token
     while url and token:
-        r = requests.get(url, params=params, timeout=15)
-        d = r.json() or {}
+        try:
+            r = requests.get(url, params=params, timeout=15)
+            d = r.json() or {}
+        except Exception as e:
+            print(f"[messenger] etiquetas {page_id}: {type(e).__name__}", flush=True)
+            _lista_incompleta[page_id] = True
+            break
         if r.status_code != 200:
             print(f"[messenger] etiquetas {page_id}: error {str(d.get('error', {}).get('message', ''))[:150]}", flush=True)
+            _lista_incompleta[page_id] = True
             break
         out += d.get("data", [])
         url, params = (d.get("paging") or {}).get("next"), None
@@ -209,6 +220,9 @@ def _crear_etiquetas_base() -> None:
             continue
         try:
             todas = _etiquetas_de(pid)
+            if _lista_incompleta.get(pid):
+                print(f"[messenger] etiquetas base {nombre}: lista incompleta, no se crea nada", flush=True)
+                continue
             existentes = {}
             for e in sorted(todas, key=lambda e: int(e["id"]), reverse=True):
                 existentes[e.get("page_label_name")] = e["id"]  # queda la más antigua (id menor)
@@ -241,6 +255,82 @@ def _crear_etiquetas_base() -> None:
                   f"({creadas} nuevas){' · fallas: ' + ' | '.join(fallas) if fallas else ''}", flush=True)
         except Exception as e:
             print(f"[messenger] etiquetas base {nombre}: {type(e).__name__}", flush=True)
+
+
+def _unificar_etiquetas(pid: str, nombre_pag: str) -> None:
+    """Etiquetas con el mismo nombre (de anuncios ad_id.* o nuestras): pasa los chats de las copias a la más
+    antigua (id menor) para que en Business Suite cada nombre muestre a todos sus contactos juntos.
+    No borra etiquetas: solo mueve chats. Las copias que queden vacías se listan en el log."""
+    from collections import defaultdict
+    ets = _etiquetas_de(pid)
+    if _lista_incompleta.get(pid) or not ets:
+        return
+    grupos = defaultdict(list)
+    for e in ets:
+        grupos[e.get("page_label_name", "")].append(str(e["id"]))
+    dups = {n: sorted(ids, key=int) for n, ids in grupos.items() if len(ids) > 1}
+    if not dups:
+        print(f"[messenger] UNIFICAR {nombre_pag}: sin etiquetas repetidas", flush=True)
+        return
+    destino = {d: ids[0] for ids in dups.values() for d in ids[1:]}  # copia -> la más antigua
+    nombre_de = {d: n for n, ids in dups.items() for d in ids}
+    with _cfg["get_conn"]() as c:  # el bot siempre etiqueta con la más antigua de aquí en adelante
+        c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetas (page_id TEXT, nombre TEXT, id TEXT, PRIMARY KEY (page_id, nombre))")
+        for copia, buena in destino.items():
+            c.execute("UPDATE fb_etiquetas SET id=? WHERE page_id=? AND id=?", (buena, pid, copia))
+    token = _token(pid)
+    desde = int(time.time()) - 60 * 86400
+    with _cfg["get_conn"]() as c:
+        psids = [r[0] for r in c.execute("SELECT DISTINCT psid FROM fb_estado WHERE page_id=? AND ult_usuario > ?",
+                                         (pid, desde)).fetchall()]
+    movidos = errores = 0
+    for psid in psids:
+        try:
+            r = requests.get(f"{GRAPH}/{psid}/custom_labels", timeout=10,
+                             params={"fields": "page_label_name", "limit": 100, "access_token": token})
+            if r.status_code != 200:
+                errores += 1
+                continue
+            suyas = {str(e["id"]) for e in (r.json() or {}).get("data", [])}
+        except Exception:
+            errores += 1
+            continue
+        for copia in suyas & set(destino):
+            buena = destino[copia]
+            ok = buena in suyas or requests.post(f"{GRAPH}/{buena}/label", params={"access_token": token},
+                                                 timeout=15, json={"user": psid}).status_code == 200
+            if ok:
+                q = requests.delete(f"{GRAPH}/{copia}/label", params={"access_token": token, "user": psid}, timeout=15)
+                if q.status_code == 200:
+                    movidos += 1
+                    suyas.add(buena)
+                    continue
+            errores += 1
+            if errores <= 3:
+                print(f"[messenger] UNIFICAR {nombre_pag}: no se pudo mover '{nombre_de[copia]}'", flush=True)
+        time.sleep(0.3)
+    resumen = " · ".join(f"{n}×{len(ids)}" for n, ids in sorted(dups.items(), key=lambda x: -len(x[1]))[:20])
+    print(f"[messenger] UNIFICAR {nombre_pag}: {len(dups)} nombres repetidos ({resumen}) · chats revisados "
+          f"{len(psids)} · movidos {movidos} · errores {errores}", flush=True)
+    with _cfg["get_conn"]() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetas_dup (page_id TEXT, nombre TEXT, copias INTEGER, "
+                  "ts INTEGER, PRIMARY KEY (page_id, nombre))")
+        c.execute("DELETE FROM fb_etiquetas_dup WHERE page_id=?", (pid,))
+        for n, ids in dups.items():
+            c.execute("INSERT INTO fb_etiquetas_dup VALUES (?,?,?,?)", (pid, n, len(ids), int(time.time())))
+
+
+def _bucle_unificar_etiquetas() -> None:
+    time.sleep(240)  # después de crear las etiquetas base
+    while True:
+        for pid, nombre in PAGINAS.items():
+            if not _token(pid):
+                continue
+            try:
+                _unificar_etiquetas(pid, nombre)
+            except Exception as e:
+                print(f"[messenger] UNIFICAR {nombre}: {type(e).__name__}", flush=True)
+        time.sleep(6 * 3600)
 
 
 def _inventario_y_limpieza() -> None:
@@ -1686,7 +1776,9 @@ def _id_etiqueta(page_id: str, nombre: str, crear: bool = True) -> str | None:
                     key=lambda e: int(e["id"]))
     if copias:
         return str(copias[0]["id"])
-    if not crear:
+    if not crear or _lista_incompleta.get(page_id):
+        # Si la lista de Meta vino incompleta, la etiqueta puede existir igual: crearla haría una copia con el
+        # mismo nombre (así nacían los duplicados). Se reintenta más tarde.
         return None
     r = requests.post(f"{GRAPH}/me/custom_labels", params={"access_token": _token(page_id)}, timeout=10,
                       json={"page_label_name": nombre})
@@ -1708,6 +1800,8 @@ def _etiquetar(page_id: str, psid: str, nombre: str, reintento: bool = True) -> 
             f = c.execute("SELECT id FROM fb_etiquetas WHERE page_id=? AND nombre=?", (page_id, nombre)).fetchone()
         eid = f[0] if f else _id_etiqueta(page_id, nombre)
         if not eid:
+            if _lista_incompleta.get(page_id):
+                return None  # Meta no devolvió la lista completa: se reintenta luego, sin crear copias
             _metrica(page_id, "etiqueta_fallo")
             return False
         if not f:
