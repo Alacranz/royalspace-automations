@@ -290,6 +290,11 @@ def _unificar_etiquetas(pid: str, nombre_pag: str) -> None:
                              params={"fields": "page_label_name", "limit": 100, "access_token": token})
             if r.status_code != 200:
                 errores += 1
+                if errores == 1:
+                    print(f"[messenger] UNIFICAR {nombre_pag}: Meta respondió {r.status_code} {r.text[:200]}", flush=True)
+                if errores >= 5 and movidos == 0 and errores == len(psids[:errores]):
+                    print(f"[messenger] UNIFICAR {nombre_pag}: se detiene (todas las consultas fallan)", flush=True)
+                    break
                 continue
             suyas = {str(e["id"]) for e in (r.json() or {}).get("data", [])}
         except Exception:
