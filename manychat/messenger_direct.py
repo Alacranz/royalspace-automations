@@ -331,8 +331,8 @@ def _sondear_api_etiquetas() -> None:
         tok = _token(pid)
         if not tok:
             continue
-        with _cfg["get_conn"]() as c:
-            f = c.execute("SELECT psid FROM fb_estado WHERE page_id=? ORDER BY ult_usuario DESC LIMIT 1", (pid,)).fetchone()
+        with _cfg["get_conn"]() as c:  # un chat que sabemos que tiene una etiqueta nuestra
+            f = c.execute("SELECT psid FROM fb_etiquetado WHERE page_id=? ORDER BY ts DESC LIMIT 1", (pid,)).fetchone()
         if not f:
             continue
         psid = f[0]
@@ -342,6 +342,10 @@ def _sondear_api_etiquetas() -> None:
             "psid?fields=custom_labels": (f"{GRAPH}/{psid}", {"fields": "custom_labels{page_label_name}"}),
             "conversations fields=labels": (f"{GRAPH}/{pid}/conversations",
                                             {"platform": "messenger", "user_id": psid, "fields": "labels"}),
+            "conversations fields=labels{name}": (f"{GRAPH}/{pid}/conversations",
+                                            {"platform": "messenger", "user_id": psid, "fields": "id,labels{id,name,page_label_name}"}),
+            "conversations fields=tags": (f"{GRAPH}/{pid}/conversations",
+                                            {"platform": "messenger", "user_id": psid, "fields": "id,tags"}),
             "label?fields=users": (f"{GRAPH}/{una}", {"fields": "page_label_name,users"}),
             "label/users": (f"{GRAPH}/{una}/users", {}),
         }
