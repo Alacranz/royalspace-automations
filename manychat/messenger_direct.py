@@ -658,6 +658,62 @@ def _marcar_no_disponible(page_id: str, psid: str) -> None:
     print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]} ya no está disponible en Messenger (#551): se deja de escribirle", flush=True)
 
 
+_spam_cache: dict = {}  # (page_id, psid) -> (en_spam, ts)
+
+
+def _en_spam(page_id: str, psid: str) -> bool:
+    """True si el chat está en la carpeta de spam de la página (lo movió alguien del equipo o Meta).
+    A esos chats no se les manda nada por iniciativa propia (recordatorios, reintentos, aviso de apertura).
+    Si la consulta falla, no se bloquea el envío (mejor un recordatorio de más que perder un paciente)."""
+    clave = (page_id, psid)
+    previo = _spam_cache.get(clave)
+    if previo and time.time() - previo[1] < 15 * 60:
+        return previo[0]
+    try:
+        r = requests.get(f"{GRAPH}/{page_id}/conversations", timeout=10, params={
+            "platform": "messenger", "folder": "spam", "user_id": psid, "fields": "id",
+            "access_token": _token(page_id)})
+        if r.status_code != 200:
+            print(f"[messenger] no se pudo revisar spam ({r.status_code}): se envía igual", flush=True)
+            return False
+        en_spam = bool(r.json().get("data"))
+    except Exception as e:
+        print(f"[messenger] error revisando spam: {type(e).__name__}", flush=True)
+        return False
+    _spam_cache[clave] = (en_spam, time.time())
+    return en_spam
+
+
+def _saltar_si_spam(page_id: str, psid: str) -> bool:
+    """Si el chat está en spam: no se le vuelve a escribir por iniciativa propia hasta que la persona escriba
+    otra vez (al escribir, los recordatorios vuelven a 0 y se revisa de nuevo)."""
+    if not _en_spam(page_id, psid):
+        return False
+    try:
+        with _cfg["get_conn"]() as c:
+            c.execute("UPDATE fb_estado SET recordatorios = ?, reintento = 0, avisar = 0 WHERE page_id=? AND psid=?",
+                      (N_RECORDATORIOS, page_id, psid))
+    except Exception:
+        pass
+    _metrica(page_id, "spam_sin_recordatorio")
+    print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]} está en spam: sin recordatorios", flush=True)
+    return True
+
+
+def _probar_spam() -> None:
+    """Al arrancar: confirma en los logs que la consulta de la carpeta spam funciona en cada página."""
+    for pid in list(_tokens()):
+        try:
+            r = requests.get(f"{GRAPH}/{pid}/conversations", timeout=10, params={
+                "platform": "messenger", "folder": "spam", "fields": "id", "limit": 25,
+                "access_token": _token(pid)})
+            n = len(r.json().get("data", [])) if r.status_code == 200 else "-"
+            print(f"[messenger] prueba carpeta spam página …{str(pid)[-4:]}: http {r.status_code}, chats en spam (máx 25): {n}",
+                  flush=True)
+        except Exception as e:
+            print(f"[messenger] prueba carpeta spam …{str(pid)[-4:]}: {type(e).__name__}", flush=True)
+
+
 def _fallo(page_id: str, psid: str) -> str:
     """Nombre de la métrica para un envío que no salió."""
     return "no_disponible" if (page_id, psid) in _no_disp else "errores_envio"
@@ -1454,6 +1510,10 @@ def _prueba_recordatorio() -> None:
 def _bucle_recordatorios() -> None:
     time.sleep(30)
     try:
+        _probar_spam()
+    except Exception as e:
+        print(f"[messenger] error prueba spam: {type(e).__name__}", flush=True)
+    try:
         _prueba_recordatorio()
     except Exception as e:
         print(f"[messenger] error prueba: {type(e).__name__}", flush=True)
@@ -1482,6 +1542,8 @@ def _avisar_apertura() -> None:
         c.execute("UPDATE fb_estado SET avisar = 0 WHERE avisar = 1 AND ult_usuario <= ?", (ahora - 23 * 3600 - 1800,))
     for page_id, psid, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
+            continue
+        if _saltar_si_spam(page_id, psid):
             continue
         aviso = _txt(page_id, "AVISO_APERTURA", psid)
         idioma = idioma if idioma in aviso else "es"
@@ -1545,7 +1607,8 @@ def _enviar_reintentos(ahora: int) -> None:
             continue  # su horario aún no abre: se intenta en la próxima vuelta
         dentro = ahora - (ult or 0) < 23 * 3600 + 1800
         enviado = False
-        if dentro and _modo(page_id) == "responder" and not _otra_app_reciente(page_id, psid):
+        if dentro and _modo(page_id) == "responder" and not _otra_app_reciente(page_id, psid) \
+                and not _saltar_si_spam(page_id, psid):
             reintento = _txt(page_id, "REINTENTO", psid)
             idioma = idioma if idioma in reintento else "es"
             enviado = _boton_llamar(page_id, psid, idioma, reintento[idioma])
@@ -1572,6 +1635,8 @@ def _enviar_recordatorios() -> None:
                           (ahora - 23 * 3600 - 1800, N_RECORDATORIOS, ahora - 50 * 60)).fetchall()
     for page_id, psid, n, ult, idioma in filas:
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
+            continue
+        if _saltar_si_spam(page_id, psid):
             continue
         recs, ciclos = _txt(page_id, "RECORDATORIOS", psid), _txt(page_id, "CICLOS", psid)
         idioma = idioma if idioma in recs else "es"
