@@ -325,8 +325,40 @@ def _unificar_etiquetas(pid: str, nombre_pag: str) -> None:
             c.execute("INSERT INTO fb_etiquetas_dup VALUES (?,?,?,?)", (pid, n, len(ids), int(time.time())))
 
 
+def _sondear_api_etiquetas() -> None:
+    """Diagnóstico (2026-12-18): qué forma de leer las etiquetas de un chat acepta Meta hoy."""
+    for pid in list(PAGINAS)[:2]:
+        tok = _token(pid)
+        if not tok:
+            continue
+        with _cfg["get_conn"]() as c:
+            f = c.execute("SELECT psid FROM fb_estado WHERE page_id=? ORDER BY ult_usuario DESC LIMIT 1", (pid,)).fetchone()
+        if not f:
+            continue
+        psid = f[0]
+        ets = _etiquetas_de(pid)
+        una = str(ets[0]["id"]) if ets else ""
+        pruebas = {
+            "psid?fields=custom_labels": (f"{GRAPH}/{psid}", {"fields": "custom_labels{page_label_name}"}),
+            "conversations fields=labels": (f"{GRAPH}/{pid}/conversations",
+                                            {"platform": "messenger", "user_id": psid, "fields": "labels"}),
+            "label?fields=users": (f"{GRAPH}/{una}", {"fields": "page_label_name,users"}),
+            "label/users": (f"{GRAPH}/{una}/users", {}),
+        }
+        for nombre, (url, params) in pruebas.items():
+            try:
+                r = requests.get(url, params={**params, "access_token": tok}, timeout=10)
+                print(f"[messenger] SONDEO etiquetas …{pid[-4:]} {nombre}: {r.status_code} {r.text[:160]}", flush=True)
+            except Exception as e:
+                print(f"[messenger] SONDEO etiquetas {nombre}: {type(e).__name__}", flush=True)
+
+
 def _bucle_unificar_etiquetas() -> None:
     time.sleep(240)  # después de crear las etiquetas base
+    try:
+        _sondear_api_etiquetas()
+    except Exception as e:
+        print(f"[messenger] SONDEO etiquetas: {type(e).__name__}", flush=True)
     while True:
         for pid, nombre in PAGINAS.items():
             if not _token(pid):
