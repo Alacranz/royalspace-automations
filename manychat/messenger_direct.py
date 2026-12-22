@@ -2086,9 +2086,9 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         elif res.get("solo_manana"):
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
                       (N_RECORDATORIOS - 1, page_id, psid))
-        if res.get("zip_sugerido"):  # un solo recordatorio, con el ZIP sugerido; los generales dirían "tu código postal"
+        if res.get("zip_sugerido"):  # recordatorio con el ZIP sugerido; los generales dirían "tu código postal" (queda solo el del día siguiente)
             c.execute("UPDATE fb_estado SET reintento=?, recordatorios=? WHERE page_id=? AND psid=?",
-                      (int(time.time()) + REINTENTO_MIN * 60, N_RECORDATORIOS, page_id, psid))
+                      (int(time.time()) + REINTENTO_MIN * 60, N_RECORDATORIOS - (1 if res.get("primera_vez") else 0), page_id, psid))
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))

@@ -23,6 +23,7 @@ def portal(z, radio=25, espera=0):
 
 cobertura.decidir.__defaults__ = (portal, False)
 cobertura.recordatorio.__defaults__ = (portal,)
+cobertura.verificar_zip.__defaults__ = (portal,)
 main.resolve_city_state_zip = lambda c, s: {"Houston": "77001"}.get(c, "")
 
 
@@ -88,7 +89,7 @@ charla("Portal caído", s(), ("no contestan 10001", "humano"))
 charla("No sabe el ZIP, da su ciudad", s(), ("no me contestan", "pedir"), ("Houston, TX", "sugerir"))
 charla("Pregunta otra cosa", s(), ("no me contestan", "pedir"), ("¿Aceptan pagos?", "IA"))
 charla("Insiste sin dar ZIP", s(), ("no me contestan", "pedir"), ("es que nadie contesta", "humano"))
-charla("ZIP ya dado antes", s(), ("Hola quiero una limpieza, estoy en 90605", "IA"), ("no contestaron", "sugerir"))
+charla("ZIP ya dado antes", s(), ("Hola quiero una limpieza, estoy en 90605", "IA"), ("no contestaron", "humano"))
 charla("Insiste dos veces seguidas", s(), ("ok", "IA"), ("nadie contesta", "pedir"), ("nadie me contesta", "humano"))
 charla("Conversación normal", s(), ("Hola, info por favor", "IA"), ("90605", "IA"))
 charla("Ya resolvió", s(), ("no me contestaban pero ya tengo cita", "IA"))
@@ -119,4 +120,33 @@ env.clear(); md._contestar(PAG, "u1", "hola?", "m3", forzar=True); assert env ==
 with main.get_conn() as c:   # 25 h después vuelve a fallar: la etiqueta se pone otra vez
     c.execute("UPDATE fb_estado SET pausado=pausado-90000 WHERE psid='u1'"); c.execute("UPDATE bot_cobertura SET ts=ts-90000")
 PORTAL["90605"] = NO("90605"); md._contestar(PAG, "u1", "no contestan", "m4", forzar=True); assert ("etiqueta", "Sugerir zip") in env
+
+# ── Da su ZIP al principio: la IA (simulada) contesta mal a propósito y la red de seguridad la corrige ──
+class R:
+    def __init__(self, t): self.content = [type("T", (), {"text": t})]; self.usage = type("U", (), {"input_tokens": 1, "output_tokens": 1})
+notas = []
+def ia(t):
+    def f(**k):
+        notas.append(k["system"][-1]["text"]); return R(t)
+    main._client.messages.create = f
+main.resolve_zip = lambda z: "Fort Valley, GA"
+PORTAL.update({"31030": NO("31030", ("31088", "Warner Robins", "GA", 13)), "90605": NO("90605", ("90621", "Buena Park", "CA", 5))})
+MALA = "Perfect! We have dental clinics near Fort Valley, GA. Give us a call right now — have your 5-digit zip code ready."
+def zipmsg(t, resp, esperado):
+    ia(resp); u = s(); r = main.responder(main.ChatRequest(subscriber_id=u, last_input_text=t))
+    print(f"\n── ZIP dado: {t}\n   IA quiso decir: {resp}\n   Se envía:       {r['response']}"); assert r["cobertura"] == esperado, r; return u, r
+print("\n════ Da su ZIP al principio")
+u, r = zipmsg("31030 Ft Valley Ga", MALA, "zip_sugerido")
+assert "31088" in r["response"] and "Warner Robins" in r["response"] and "31088" in r["tarjeta"] and "13 miles" in notas[-1] and r["action"] == "respond"
+BIEN = "Right now there are no clinics open in your area, but there are in Warner Robins, GA, about 13 miles away. Call now and type 31088!"
+assert zipmsg("31030 Ft Valley Ga", BIEN, "zip_sugerido")[1]["response"] == BIEN
+u, r = zipmsg("My zip is 59474", MALA, "zip_sin_dato"); assert "clinics near" not in r["response"] and "59474" in r["response"]
+ia("Yes, most accept insurance. We have clinics near you! Call now and type your zip code when asked.")
+r2 = main.responder(main.ChatRequest(subscriber_id=u, last_input_text="do you take insurance")); print("   Luego pregunta por seguro:", r2["response"])
+assert "insurance" in r2["response"] and "near you" not in r2["response"] and "COVERAGE NOT CONFIRMED" in notas[-1]
+r = zipmsg("mi zip es 75231, necesito una limpieza", "¡Claro! Hay clínicas cerca de ti. Llama ahora.", "zip_disponible")[1]; assert "Hay clínicas cerca" in r["response"]
+r = zipmsg("estoy en 10001", "¡Perfecto! Tenemos dentistas en tu zona. Llama.", "zip_sin_dato")[1]; assert "Tenemos" not in r["response"]
+main._client.messages.create = _ia; assert di(u, "no me contestan")[0] == "humano"          # sin cobertura y no le contestan: humano
+env.clear(); ia(MALA); md._contestar(PAG, "z1", "31030 Ft Valley Ga", "z1", forzar=True)
+assert fila("z1")[2] == md.N_RECORDATORIOS - 1 and any(k == "boton" and "31088" in t for k, t in env), env
 print("\nTODO OK")

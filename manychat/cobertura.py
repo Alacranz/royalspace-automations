@@ -157,14 +157,86 @@ def recordatorio(get_conn, sub: str, idioma: str, consulta=consultar) -> str | N
     return TXT["recordar"]["en" if idioma == "en" else "es"].format(lugar=p["sug_lugar"], zip=p["sug_zip"])
 
 
-def nota(get_conn, sub: str) -> str:
-    """Para la IA: si ya se le sugirió otra zona, que no le vuelva a decir que marque su propio ZIP."""
+# ── Alguien da su ZIP (sin haber dicho que no le contestan): se verifica antes de decir que hay clínicas ──────────
+ESPERA_ZIP = 30
+
+
+def verificar_zip(get_conn, sub: str, zip_: str, consulta=consultar) -> str:
+    """Consulta el ZIP y guarda el resultado. Devuelve 'disponible', 'sugerido' o 'sin_dato'."""
+    r = consulta(zip_, RADIO, ESPERA_ZIP)
+    cerca = [a for a in (r or {}).get("near", []) if a["distance"] <= RADIO and a.get("city")]
+    if r and r["status"] == "available":
+        est, sug = "disponible", None
+    elif r and cerca:
+        est, sug = "sugerido", cerca[0]
+    else:  # nada cerca o no se pudo verificar: el portal solo ve a un comprador, otro podría tomar la llamada
+        est, sug = "sin_dato", None
+    _guardar(get_conn, sub, est, zip_, sug)
+    if sug:
+        with get_conn() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS bot_cobertura_millas (sub TEXT PRIMARY KEY, mi REAL)")
+            c.execute("INSERT OR REPLACE INTO bot_cobertura_millas VALUES (?,?)", (sub, sug["distance"]))
+    return est
+
+
+def _mi(get_conn, sub: str) -> float:
+    try:
+        with get_conn() as c:
+            return float(c.execute("SELECT mi FROM bot_cobertura_millas WHERE sub=?", (sub,)).fetchone()[0])
+    except Exception:
+        return 0
+
+
+SIN_PROMESA = ("COVERAGE NOT CONFIRMED: we could not confirm clinics near this person right now. Do NOT say or imply that there "
+               "are clinics or dentists near them, in their area or in their city, and do NOT say there are none. Just invite "
+               "them to call and type their zip code: on the call they'll hear what options there are for them.")
+
+
+def nota(get_conn, sub: str, recien: bool = False) -> str:
+    """Contexto para la IA según lo que se verificó del ZIP de esta persona."""
     p = estado(get_conn, sub)
-    if p.get("estado") != "sugerido" or not re.fullmatch(r"\d{5}", p.get("sug_zip") or ""):
-        return ""
-    return (f"SUGGESTED AREA: there were no clinics taking calls in this person's own zip code, so we told them to call and "
-            f"type zip code {p['sug_zip']} ({p['sug_lugar']}). If you invite them to call, tell them to type "
-            f"{p['sug_zip']}, not their own zip code. Never hide that the clinic is in {p['sug_lugar']}.")
+    est = p.get("estado")
+    if est == "sugerido" and re.fullmatch(r"\d{5}", p.get("sug_zip") or ""):
+        mi = _mi(get_conn, sub)
+        dist = f", {_millas(mi, 'en')} away" if mi else ""
+        return (f"SUGGESTED AREA: no clinics are taking calls in this person's own area right now, but there are in "
+                f"{p['sug_lugar']}{dist}. "
+                + ("In 1-2 short sentences tell them exactly that (city and distance) and ask them to call now and type zip "
+                   f"code {p['sug_zip']}. Do NOT say there are clinics in their own city. " if recien else "")
+                + f"Whenever you invite them to call, tell them to type {p['sug_zip']}, not their own zip code. Never hide "
+                f"that the clinic is in {p['sug_lugar']}.")
+    if est == "disponible" and recien:
+        return ("COVERAGE CONFIRMED: we just checked and clinics are taking calls near this person right now. You can say so. "
+                "Invite them to call now and type their zip code.")
+    if est == "sin_dato":
+        return SIN_PROMESA
+    return ""
+
+
+_PROMETE = re.compile(
+    r"(clinic|dentist|consultorio|opcion|option)[^.!?]{0,60}(cerca|cercan|near|clos(e|est) to|local|en (tu|su) (zona|area|ciudad|codigo)"
+    r"|in your (area|zip|city|town))|(tenemos|hay|contamos con|we have|we.ve got|there are)[^.!?]{0,40}(clinic|dentist|consultorio|opcion|option)")
+_NEUTRA = {"es": "¡Gracias! 😊 Llama ahora, presiona 1 para español y marca tu código postal {zip}. En la llamada te dicen qué "
+                 "opciones hay para ti.",
+           "en": "Thank you! 😊 Call now and type your zip code {zip} when asked. On the call they'll tell you what options "
+                 "there are for you."}
+
+
+def asegurar(get_conn, sub: str, reply: str, idioma: str, recien: bool, normalizar) -> str:
+    """Red de seguridad: la IA no promete clínicas sin confirmar y no omite el ZIP ni la ciudad sugerida."""
+    p = estado(get_conn, sub)
+    idioma = idioma if idioma in ("es", "en") else "es"
+    if p.get("estado") == "sugerido" and recien:
+        ciudad = p["sug_lugar"].split(",")[0]
+        if p["sug_zip"] not in reply or normalizar(ciudad) not in normalizar(reply) or p["zip"] in reply:
+            return TXT["sugerir"][idioma].format(lugar=p["sug_lugar"], mi=_millas(_mi(get_conn, sub), idioma), zip=p["sug_zip"])
+    if p.get("estado") == "sin_dato":
+        frases = re.split(r"(?<=[.!?])\s+", reply)
+        limpias = [f for f in frases if not _PROMETE.search(normalizar(f))]
+        if len(limpias) != len(frases):
+            resto = " ".join(limpias).strip()
+            return _NEUTRA[idioma].format(zip=p["zip"]) if recien or len(resto) < 25 else resto
+    return reply
 
 
 def probar() -> None:

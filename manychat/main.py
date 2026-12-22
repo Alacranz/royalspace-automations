@@ -424,6 +424,11 @@ NO_ANSWER_RE = re.compile(
     r"|line (is )?busy|busy signal|call (keeps )?drop|it hung up|hung up on me|call (won.?t|doesn.?t) go through|can.?t get through)"
 )
 
+# Preguntas de pacientes (dental): siempre se contestan, aunque el mensaje anterior haya sido corto.
+PREGUNTA_RE = re.compile(
+    r"\?\s*$|^\W*(do|does|can|could|how|where|when|which|cuanto|cuando|donde|como puedo|aceptan|tienen|hacen|atienden|trabajan)\b"
+    r"|insurance|\bseguro (dental|medico)|\baseguranza|payment plan|pagos")
+
 ZIP_ASK_MARKERS = ["codigo postal", "zip code", "tu zip", "el zip"]
 
 # La persona ya resolvió (ya tiene cita / ya la atendieron): no se le manda botón ni recordatorios.
@@ -1137,6 +1142,15 @@ def _sin_razonamiento(reply: str, lang: str, es_pl: bool = False, es_hvac: bool 
             else "¡Hola! 😊 ¿En qué te podemos ayudar? Cuéntanos qué tratamiento dental necesitas.")
 
 
+def _extra_zona(sub: str, zip_verificado: str, lang: str) -> dict:
+    """Si se acaba de sugerir otra zona: tarjeta y recordatorio con ese ZIP."""
+    if zip_verificado != "sugerido":
+        return {"cobertura": f"zip_{zip_verificado}"} if zip_verificado else {}
+    z = cobertura.estado(get_conn, sub).get("sug_zip", "")
+    return {"cobertura": "zip_sugerido", "zip_sugerido": z, "primera_vez": True,
+            "tarjeta": cobertura.TXT["tarjeta"]["en" if lang == "en" else "es"].format(zip=z)}
+
+
 def _flujo_cobertura(sub: str, text: str, history: list[dict], sin_respuesta: bool) -> dict | None:
     """«No me contestan / no hay clínicas»: respuesta según el portal de cobertura, o None si sigue la IA normal."""
     norm = normalize_text(text)
@@ -1209,16 +1223,16 @@ def responder(req: ChatRequest) -> dict:
     # ── Charla sin intención (todas las páginas): una respuesta amable y después silencio ──────────────
     charla = plumbing.es_charla(text, None if es_pl else
                                 (lambda t: has_keyword(t, PAIN_KEYWORDS) or has_keyword(t, HIGH_VALUE_KEYWORDS)))
-    # Dental: un ZIP, un «no me contestan» o la respuesta a «¿cuál es tu código postal?» no son charla
+    # Dental: un ZIP, una pregunta, un «no me contestan» o la respuesta a «¿cuál es tu código postal?» no son charla
     # (antes "90605" o "nadie contesta" podían quedar sin respuesta).
-    if charla and not es_pl and (extract_zip(text) or NO_ANSWER_RE.search(normalize_text(text)) or (cobertura.modo() == "on" and cobertura.estado(
+    if charla and not es_pl and (extract_zip(text) or PREGUNTA_RE.search(normalize_text(text)) or NO_ANSWER_RE.search(normalize_text(text)) or (cobertura.modo() == "on" and cobertura.estado(
             get_conn, req.subscriber_id).get("estado") == "pidio_zip")):
         charla = ""
     if charla:
         _hist = get_history(req.subscriber_id)
         _ult_bot = next((h["content"] for h in reversed(_hist) if h["role"] == "assistant"), None)
         _users = [h["content"] for h in _hist if h["role"] == "user"]
-        _racha = bool(_users) and plumbing.es_charla(_users[-1], None if es_pl else
+        _racha = bool(_users) and not (not es_pl and extract_zip(_users[-1])) and plumbing.es_charla(_users[-1], None if es_pl else
             (lambda t: has_keyword(t, PAIN_KEYWORDS) or has_keyword(t, HIGH_VALUE_KEYWORDS))) != ""
         # Si la última pregunta del bot espera respuesta ("Can I help…?" → "ok"), no es charla.
         _espera = bool(_ult_bot and _ult_bot.rstrip().endswith("?"))
@@ -1275,11 +1289,21 @@ def responder(req: ChatRequest) -> dict:
     # 2026-12-09: ya no se pasa a un humano. Si la persona dice que nadie contestó, que la llamada se corta o
     # no entra, la IA explica que las líneas se saturan en horas pico y la invita a reintentar en unos minutos;
     # messenger_direct le manda un recordatorio de reintento ~25 min después (etiqueta «No conecta»).
+    zip_verificado = ""
     # 2026-12-22: en dental se consulta el portal de cobertura antes de responder (ver cobertura.py).
     if not es_pl and cobertura.modo() and req.subscriber_id.startswith("fb:") and is_business_hours():
         res = _flujo_cobertura(req.subscriber_id, text, history_full, sin_respuesta)
         if res:
             return res
+        # Dio su ZIP: se verifica antes de decirle que hay clínicas cerca (2026-12-22).
+        if (cobertura.modo() == "on" and extract_zip(text) and not YA_RESUELTO_RE.search(normalize_text(text))
+                and not FUERA_USA_RE.search(normalize_text(text))):
+            try:
+                zip_verificado = cobertura.verificar_zip(get_conn, req.subscriber_id, extract_zip(text))
+                print(f"[cobertura] ZIP dado · chat {hashlib.sha256(req.subscriber_id.split(':')[-1].encode()).hexdigest()[:8]} "
+                      f"· {zip_verificado} · zip={extract_zip(text)}", flush=True)
+            except Exception as e:
+                print(f"[cobertura] error al verificar: {type(e).__name__}", flush=True)
     if es_pl and sin_respuesta:
         approx_zip_note = plumbing.NOTA_SIN_RESPUESTA
     elif sin_respuesta or (extract_zip(text) and pidio_zip_por_falla):
@@ -1362,7 +1386,7 @@ def responder(req: ChatRequest) -> dict:
     if approx_zip_note:
         context_parts.append(approx_zip_note)
     if not es_pl and cobertura.modo() == "on":
-        nota_zona = cobertura.nota(get_conn, req.subscriber_id)
+        nota_zona = cobertura.nota(get_conn, req.subscriber_id, recien=bool(zip_verificado))
         if nota_zona:
             context_parts.append(nota_zona)
     _norm_dif = normalize_text(text)
@@ -1521,6 +1545,9 @@ def responder(req: ChatRequest) -> dict:
         final_lang = reply_lang if reply_lang in ("en", "es") else "es"
         set_subscriber_language(req.subscriber_id, final_lang)
 
+    if not es_pl and cobertura.modo() == "on" and is_business_hours():
+        reply = cobertura.asegurar(get_conn, req.subscriber_id, reply, final_lang, bool(zip_verificado), normalize_text)
+
     # ── Guardar historial ─────────────────────────────────────────────────────
     save_message(req.subscriber_id, "user", text)
     save_message(req.subscriber_id, "assistant", reply)
@@ -1565,6 +1592,7 @@ def responder(req: ChatRequest) -> dict:
         "language":     final_lang,
         "tags":         tags,
         "no_conecta":   no_conecta,
+        **_extra_zona(req.subscriber_id, zip_verificado, final_lang),
         # Respondió a «¿te recuerdo mañana?» con sí, o a «¿a qué hora te queda mejor?» con mañana:
         # solo queda el recordatorio del día siguiente.
         "solo_manana":  bool(last_assistant_msg and (
