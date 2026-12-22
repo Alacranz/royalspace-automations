@@ -92,7 +92,7 @@ charla("ZIP ya dado antes", s(), ("Hola quiero una limpieza, estoy en 90605", "I
 charla("Insiste dos veces seguidas", s(), ("ok", "IA"), ("nadie contesta", "pedir"), ("nadie me contesta", "humano"))
 charla("Conversación normal", s(), ("Hola, info por favor", "IA"), ("90605", "IA"))
 charla("Ya resolvió", s(), ("no me contestaban pero ya tengo cita", "IA"))
-charla("Página sin humanos", s("198222373382362"), ("no contestan 59474", "IA"))
+charla("Dental Smile Clinic, igual que las demás", s("198222373382362"), ("no contestan 59474", "humano"))
 LLAMADAS.clear(); charla("Plomería no cambia", s("179423218588823") , ("nobody answered 90605", "IA")) if md._es_plumbing("179423218588823") else None
 charla("ManyChat no cambia", "12345", ("no contestan 90605", "IA")); assert not LLAMADAS
 

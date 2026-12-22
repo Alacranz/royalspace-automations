@@ -1167,9 +1167,6 @@ def _flujo_cobertura(sub: str, text: str, history: list[dict], sin_respuesta: bo
         return None
     if not d:
         return None
-    if d["que"] == "humano" and sub.split(":")[1] in messenger_direct.PAGINAS_SOLO_IA:
-        registrar(d, "sin humanos en esta página")
-        return None  # nadie atiende esa página: responde la IA como antes
     registrar(d, "ON")
     set_subscriber_language(sub, lang)
     save_message(sub, "user", text)
