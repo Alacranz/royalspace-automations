@@ -1086,8 +1086,9 @@ except ImportError:
 
 # Nicho plomería (Lead Smart) por página de Facebook — ver manychat/plumbing.py
 try:
-    from manychat import plumbing  # noqa: E402
+    from manychat import cobertura, plumbing  # noqa: E402
 except ImportError:
+    import cobertura  # noqa: E402
     import plumbing  # noqa: E402
 
 
@@ -1134,6 +1135,52 @@ def _sin_razonamiento(reply: str, lang: str, es_pl: bool = False, es_hvac: bool 
             else "¡Hola! 😊 ¿En qué te podemos ayudar? Cuéntanos qué tratamiento dental necesitas.")
 
 
+def _flujo_cobertura(sub: str, text: str, history: list[dict], sin_respuesta: bool) -> dict | None:
+    """«No me contestan / no hay clínicas»: respuesta según el portal de cobertura, o None si sigue la IA normal."""
+    norm = normalize_text(text)
+    if YA_RESUELTO_RE.search(norm) or FUERA_USA_RE.search(norm):
+        return None
+    zip_previo = next((z for m in reversed(history) if m["role"] == "user" and (z := extract_zip(m["content"]))), "")
+
+    def zip_ciudad() -> str:
+        cs = extract_city_state(text)
+        return resolve_city_state_zip(*cs) if cs else ""
+    lang = detect_language(text, history)
+    if lang not in ("es", "en"):
+        lang = get_subscriber_language(sub) or "es"
+    quien = hashlib.sha256(sub.split(":")[-1].encode()).hexdigest()[:8]
+    args = (get_conn, sub, lang, sin_respuesta, extract_zip(text) or "", zip_previo, zip_ciudad)
+
+    def registrar(d: dict | None, etiqueta: str) -> None:
+        if d:
+            print(f"[cobertura] {etiqueta} · chat {quien} · {d['que']} · zip={d.get('zip') or '-'} "
+                  f"· sugerido={d.get('sugerido') or '-'} · {d.get('motivo') or ''}", flush=True)
+    if cobertura.modo() == "observar":
+        threading.Thread(target=lambda: registrar(cobertura.decidir(*args, simular=True), "OBSERVAR"), daemon=True).start()
+        return None
+    try:
+        d = cobertura.decidir(*args)
+    except Exception as e:
+        print(f"[cobertura] error: {type(e).__name__}", flush=True)
+        return None
+    if not d:
+        return None
+    if d["que"] == "humano" and sub.split(":")[1] in messenger_direct.PAGINAS_SOLO_IA:
+        registrar(d, "sin humanos en esta página")
+        return None  # nadie atiende esa página: responde la IA como antes
+    registrar(d, "ON")
+    set_subscriber_language(sub, lang)
+    save_message(sub, "user", text)
+    if d.get("texto"):
+        save_message(sub, "assistant", d["texto"])
+    pide = d["que"] == "pedir"
+    return {"response": d.get("texto", ""), "action": "pause" if d["que"] == "humano" else "respond",
+            "humano": d["que"] == "humano", "detected_zip": d.get("zip", ""), "language": lang, "tags": ["No conecta"],
+            "language_source": "current", "idioma_real": lang, "nicho": "dental", "abierto": True,
+            "boton": not pide, "motivo_sin_boton": "pidiendo_zip" if pide else "", "invita_llamar": not pide,
+            "tarjeta": d.get("tarjeta"), "zip_sugerido": d.get("sugerido"), "cobertura": d["que"]}
+
+
 def responder(req: ChatRequest) -> dict:
     """Cerebro del bot (sin autenticación): lo usan /chat (ManyChat) y /messenger/webhook (Meta directo)."""
     # Puede llegar como placeholder sin resolver ({{last_input_text}}) cuando el
@@ -1163,6 +1210,11 @@ def responder(req: ChatRequest) -> dict:
     # ── Charla sin intención (todas las páginas): una respuesta amable y después silencio ──────────────
     charla = plumbing.es_charla(text, None if es_pl else
                                 (lambda t: has_keyword(t, PAIN_KEYWORDS) or has_keyword(t, HIGH_VALUE_KEYWORDS)))
+    # Dental: un ZIP, un «no me contestan» o la respuesta a «¿cuál es tu código postal?» no son charla
+    # (antes "90605" o "nadie contesta" podían quedar sin respuesta).
+    if charla and not es_pl and (extract_zip(text) or NO_ANSWER_RE.search(normalize_text(text)) or (cobertura.modo() == "on" and cobertura.estado(
+            get_conn, req.subscriber_id).get("estado") == "pidio_zip")):
+        charla = ""
     if charla:
         _hist = get_history(req.subscriber_id)
         _ult_bot = next((h["content"] for h in reversed(_hist) if h["role"] == "assistant"), None)
@@ -1224,6 +1276,11 @@ def responder(req: ChatRequest) -> dict:
     # 2026-12-09: ya no se pasa a un humano. Si la persona dice que nadie contestó, que la llamada se corta o
     # no entra, la IA explica que las líneas se saturan en horas pico y la invita a reintentar en unos minutos;
     # messenger_direct le manda un recordatorio de reintento ~25 min después (etiqueta «No conecta»).
+    # 2026-12-22: en dental se consulta el portal de cobertura antes de responder (ver cobertura.py).
+    if not es_pl and cobertura.modo() and req.subscriber_id.startswith("fb:") and is_business_hours():
+        res = _flujo_cobertura(req.subscriber_id, text, history_full, sin_respuesta)
+        if res:
+            return res
     if es_pl and sin_respuesta:
         approx_zip_note = plumbing.NOTA_SIN_RESPUESTA
     elif sin_respuesta or (extract_zip(text) and pidio_zip_por_falla):
@@ -1305,6 +1362,10 @@ def responder(req: ChatRequest) -> dict:
 
     if approx_zip_note:
         context_parts.append(approx_zip_note)
+    if not es_pl and cobertura.modo() == "on":
+        nota_zona = cobertura.nota(get_conn, req.subscriber_id)
+        if nota_zona:
+            context_parts.append(nota_zona)
     _norm_dif = normalize_text(text)
     diferido_lejos = bool(DIFERIR_LEJOS_RE.search(_norm_dif)) and not is_pain
     diferido_cerca = (not diferido_lejos and bool(DIFERIR_CERCA_RE.search(_norm_dif)) and not is_pain
@@ -1579,7 +1640,9 @@ messenger_direct.configurar(responder=responder, chat_request=ChatRequest, get_c
                             proxima_apertura=get_next_open_label, aviso_feriado=aviso_feriado,
                             es_baja=is_opt_out,
                             sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))),
-                            moderar=moderar_comentario)
+                            moderar=moderar_comentario,
+                            recordatorio_zip=lambda sub, lang: cobertura.recordatorio(get_conn, sub, lang)
+                            if cobertura.modo() == "on" else None)
 app.include_router(messenger_direct.router)
 try:
     from manychat import landing_hvac  # noqa: E402

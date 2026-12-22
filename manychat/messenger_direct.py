@@ -67,8 +67,8 @@ def _algo_abierto() -> bool:
 
 
 def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=None, proxima_apertura=None,
-               aviso_feriado=None, es_baja=None, sin_respuesta=None, moderar=None) -> None:
-    _cfg.update(moderar=moderar,responder=responder, chat_request=chat_request, get_conn=get_conn,
+               aviso_feriado=None, es_baja=None, sin_respuesta=None, moderar=None, recordatorio_zip=None) -> None:
+    _cfg.update(moderar=moderar, recordatorio_zip=recordatorio_zip, responder=responder, chat_request=chat_request, get_conn=get_conn,
                 sin_respuesta=sin_respuesta or (lambda texto: False),
                 detectar_idioma=detectar_idioma, abierto=abierto or (lambda: True),
                 proxima_apertura=proxima_apertura or (lambda lang="es": "mañana"),
@@ -1742,10 +1742,14 @@ def _enviar_reintentos(ahora: int) -> None:
                 and not _saltar_si_spam(page_id, psid):
             reintento = _txt(page_id, "REINTENTO", psid)
             idioma = idioma if idioma in reintento else "es"
-            enviado = _boton_llamar(page_id, psid, idioma, reintento[idioma])
-            _metrica(page_id, "reintentos" if enviado else _fallo(page_id, psid))
-            if enviado:
-                _historial(page_id, psid, reintento[idioma])
+            sugerido = None if _es_plumbing(page_id) or not _cfg.get("recordatorio_zip") \
+                else _cfg["recordatorio_zip"](f"fb:{page_id}:{psid}", idioma)
+            texto = reintento[idioma] if sugerido is None else sugerido
+            if texto:  # vacío: en la zona sugerida ya no hay cobertura, no se le insiste
+                enviado = _boton_llamar(page_id, psid, idioma, texto)
+                _metrica(page_id, "reintentos" if enviado else _fallo(page_id, psid))
+                if enviado:
+                    _historial(page_id, psid, texto)
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET reintento = 0, reintento_env = ? WHERE page_id = ? AND psid = ?",
                       (ahora if enviado else 0, page_id, psid))
@@ -1961,7 +1965,7 @@ def _pausa(res: dict) -> int:
     """1 = pidió que no le escriban (para siempre). Timestamp = pasado a un humano (la IA se aparta 24 h)."""
     if res.get("action") != "pause":
         return 0
-    return int(time.time()) if res.get("response") else 1
+    return int(time.time()) if res.get("response") or res.get("humano") else 1
 
 
 def _avisar_feriado(page_id: str, psid: str, texto: str) -> None:
@@ -2082,6 +2086,9 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         elif res.get("solo_manana"):
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
                       (N_RECORDATORIOS - 1, page_id, psid))
+        if res.get("zip_sugerido"):  # un solo recordatorio, con el ZIP sugerido; los generales dirían "tu código postal"
+            c.execute("UPDATE fb_estado SET reintento=?, recordatorios=? WHERE page_id=? AND psid=?",
+                      (int(time.time()) + REINTENTO_MIN * 60, N_RECORDATORIOS, page_id, psid))
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))
@@ -2092,8 +2099,14 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         _etiquetar_una_vez(page_id, psid, nombre)
     _etiqueta_idioma(page_id, psid, res)
     _reintentar_etiquetas(page_id, psid)
-    if res.get("action") == "pause" and res.get("response"):
+    if res.get("cobertura"):
+        _metrica(page_id, f"cobertura_{res['cobertura']}")
+    if res.get("action") == "pause" and (res.get("response") or res.get("humano")):
         _metrica(page_id, "handoff_zip")
+        with _cfg["get_conn"]() as c:  # si ya la tuvo antes y se la quitaron, hay que volver a ponerla
+            c.execute("CREATE TABLE IF NOT EXISTS fb_etiquetado (page_id TEXT, psid TEXT, nombre TEXT, ts INTEGER, "
+                      "PRIMARY KEY (page_id, psid, nombre))")
+            c.execute("DELETE FROM fb_etiquetado WHERE page_id=? AND psid=? AND nombre=?", (page_id, psid, ETIQUETA_MANUAL))
         etiquetado = _etiquetar_una_vez(page_id, psid, ETIQUETA_MANUAL)
         print(f"[messenger] NECESITA HUMANO · página {page_id} · chat {quien} · etiqueta={etiquetado}", flush=True)
     if ok and res.get("action") == "respond" and res.get("boton") is False:
@@ -2114,7 +2127,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                     c.execute("UPDATE fb_estado SET recordatorios=?, avisar=0 WHERE page_id=? AND psid=?",
                               (N_RECORDATORIOS, page_id, psid))
         elif res.get("abierto", True) and res.get("invita_llamar", True):
-            _programar_tarjeta(page_id, psid, idioma)
+            _programar_tarjeta(page_id, psid, idioma, res.get("tarjeta"))
         elif res.get("abierto", True):
             # La respuesta no invita a llamar (despedida, "no hay problema", una aclaración): sin botón esta vez.
             _metrica(page_id, "sin_boton_no_invita")
