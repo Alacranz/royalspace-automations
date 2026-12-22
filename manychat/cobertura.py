@@ -165,3 +165,12 @@ def nota(get_conn, sub: str) -> str:
     return (f"SUGGESTED AREA: there were no clinics taking calls in this person's own zip code, so we told them to call and "
             f"type zip code {p['sug_zip']} ({p['sug_lugar']}). If you invite them to call, tell them to type "
             f"{p['sug_zip']}, not their own zip code. Never hide that the clinic is in {p['sug_lugar']}.")
+
+
+def probar() -> None:
+    """Al arrancar: una consulta real para dejar en los logs si el portal responde."""
+    time.sleep(20)
+    t = time.time()
+    r = consultar("90605")
+    print(f"[cobertura] prueba de conexión · modo={modo()} · " + (
+        f"OK · 90605 {r['status']} · cerca={[a['zip'] for a in r['near']]} · {time.time() - t:.0f} s" if r else "FALLÓ"), flush=True)

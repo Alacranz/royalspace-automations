@@ -1051,6 +1051,8 @@ def _verificar_telefonos() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
+    if cobertura.modo():
+        threading.Thread(target=cobertura.probar, daemon=True).start()
     init_db()
     threading.Thread(target=_verificar_telefonos, daemon=True).start()
     try:
