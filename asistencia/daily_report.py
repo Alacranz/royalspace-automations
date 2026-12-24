@@ -143,12 +143,12 @@ def main() -> None:
     today       = now_caracas.date()
     print(f"Regla de hoy ({today}): A TIEMPO hasta {grace_minutes_for(today)} min después de la hora de entrada")
 
-    token = get_token(CLIENT_ID, CLIENT_SECRET)
-    print("Token OK")
-
     if today in DIAS_LIBRES:
         print(f"{today} es día libre — no hay reporte de asistencia.")
         return
+
+    token = get_token(CLIENT_ID, CLIENT_SECRET)
+    print("Token OK")
 
     is_saturday = now_caracas.weekday() == 5
     saturday_workers = saturday_workers_for(now_caracas.date())

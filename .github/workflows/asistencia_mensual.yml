@@ -1,11 +1,16 @@
 name: Asistencia Mensual
 
 # Venezuela Standard Time = UTC-4 (sin DST)
-# El 1° de cada mes a las 10:00 AM VET = 14:00 UTC
+# Primer día hábil de cada mes, 10:00 AM VET (Railway lo dispara los días 1-10 con auto=true; el script decide)
 # Genera el resumen del mes anterior con Excel adjunto en Discord
 
 on:
   workflow_dispatch: # permite ejecución manual desde GitHub
+    inputs:
+      auto:
+        description: "Solo si hoy es el primer día hábil del mes (lo usa Railway)"
+        required: false
+        default: "false"
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -32,6 +37,7 @@ jobs:
       - name: Ejecutar reporte mensual
         run: python asistencia/monthly_report.py
         env:
+          AUTO:                        ${{ github.event.inputs.auto || 'false' }}
           JIBBLE_CLIENT_ID:            ${{ secrets.JIBBLE_CLIENT_ID }}
           JIBBLE_CLIENT_SECRET:        ${{ secrets.JIBBLE_CLIENT_SECRET }}
           JIBBLE_ORG_ID:               ${{ secrets.JIBBLE_ORG_ID }}
@@ -45,4 +51,5 @@ jobs:
         with:
           name: asistencia-mensual-${{ github.run_id }}
           path: asistencia/Asistencia_*.xlsx
+          if-no-files-found: ignore
           retention-days: 90

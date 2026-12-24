@@ -4,10 +4,14 @@ Reporte diario de costos — Dentista Latino Webhook
 Envía a Discord #mod un resumen de uso y costos de Anthropic y Railway.
 """
 import os
+import sys
 import time
 from datetime import datetime, timezone
 
 import requests
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dias_libres import avisos_en_pausa  # noqa: E402
 
 WEBHOOK_URL        = os.environ["DISCORD_WEBHOOK_MOD"]
 _raw_stats_url     = os.environ["WEBHOOK_STATS_URL"]
@@ -264,6 +268,9 @@ def build_message(stats: dict, railway: dict, github: dict) -> str:
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main() -> None:
+    if avisos_en_pausa():
+        print("Día libre: sin reporte de costos.")
+        return
     print("Obteniendo stats del webhook...")
     stats = get_webhook_stats()
 

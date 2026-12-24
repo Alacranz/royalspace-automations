@@ -41,6 +41,7 @@ from jibble_client import (
     get_token,
     parse_time_smart,
 )
+from dias_libres import primer_dia_habil_del_mes  # noqa: E402
 
 # ── Configuración ─────────────────────────────────────────────────────────────
 CLIENT_ID       = os.environ["JIBBLE_CLIENT_ID"]
@@ -280,6 +281,11 @@ def build_excel(
 # ── Main ──────────────────────────────────────────────────────────────────────
 def main() -> None:
     now_caracas = datetime.now(timezone.utc).astimezone(VET)
+
+    # AUTO=true (scheduler, días 1-10): solo sale el primer día hábil del mes, para no caer en un feriado.
+    if os.environ.get("AUTO", "").lower() == "true" and not primer_dia_habil_del_mes(now_caracas.date()):
+        print(f"{now_caracas.date()}: no es el primer día hábil del mes — no hay resumen mensual.")
+        return
 
     # Siempre mes anterior
     if now_caracas.month == 1:

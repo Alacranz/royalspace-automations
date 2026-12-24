@@ -104,6 +104,15 @@ royalspace-automations/
 
 ---
 
+## Días libres (feriados)
+
+`dias_libres.py` (raíz) es la lista única. En esas fechas (hora VET) no hay asistencia ni penalización y ningún script
+manda avisos a Discord (el freno está en `profit/common/discord_client.py`); los datos se siguen guardando.
+`FORCE_RUN=true` o `AVISAR_SIEMPRE=true` avisan igual. El mensual de asistencia sale el primer día hábil del mes.
+Al agregar fechas, actualizar también las copias de `royalspace-agentes` (`servicios/oficina` y `servicios/transcriptor`).
+
+---
+
 ## Timezones
 
 | Sistema | Timezone | Pytz |

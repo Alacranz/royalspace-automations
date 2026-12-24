@@ -32,6 +32,7 @@ from pathlib import Path
 import pytz
 
 sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("AVISAR_SIEMPRE", "true")   # solo corre a mano: avisa aunque sea día libre
 from common.discord_client import send as discord_send
 from common.meta_client    import get_spend_range
 from common.ringba_client  import get_publisher_summary, normalize_name

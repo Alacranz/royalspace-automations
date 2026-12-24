@@ -5,8 +5,10 @@ Royalspace 2026
 
 from __future__ import annotations
 
+import os
+import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 import pytz
@@ -34,9 +36,8 @@ JIBBLE_ENTRIES_URL     = "https://time-tracking.prod.jibble.io/v1/TimeEntries"
 VET = pytz.timezone("America/Caracas")
 
 # Días libres para todos (feriados que decide Edwar): no hay reporte diario y no penalizan en el mensual.
-DIAS_LIBRES = {
-    date(2026, 11, 26), date(2026, 11, 27), date(2026, 11, 28),  # Thanksgiving 2026 (jue-vie-sáb)
-}
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dias_libres import DIAS_LIBRES  # noqa: E402,F401  (lista única, en la raíz del repo)
 
 # Rango razonable de entrada (para resolver ambigüedad UTC vs local)
 REASONABLE_START = (6, 0)   # 06:00

@@ -17,6 +17,9 @@ from datetime import datetime, timedelta
 import pytz
 import requests
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dias_libres import avisos_en_pausa  # noqa: E402
+
 VET = pytz.timezone("America/Caracas")
 EST = pytz.timezone("America/New_York")
 MAX = 1900
@@ -145,6 +148,9 @@ def _partir(texto: str) -> list[str]:
 
 
 def main() -> int:
+    if avisos_en_pausa():
+        print("Día libre: sin revisión del bot.")
+        return 0
     dias = int(os.environ.get("DIAS") or 0) or _dias_por_defecto()
     try:
         rev = revision_del_bot(dias)
