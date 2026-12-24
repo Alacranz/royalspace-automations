@@ -940,7 +940,7 @@ def _landing(page_id: str, idioma: str) -> str:
 def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: str = "") -> bool:
     """Tarjeta igual a la de ManyChat: '📞 CALL NOW' + botón con el número de ESA página."""
     # Incluye las tarjetas que quedaron programadas antes de que empezara el cierre.
-    if _cfg.get("aviso_feriado", lambda: "")():
+    if not _es_plumbing(page_id) and _cfg.get("aviso_feriado", lambda: "")():
         return False
     tel = _telefono(page_id, idioma, psid)
     if not tel:
@@ -1976,8 +1976,8 @@ def _avisar_feriado(page_id: str, psid: str, texto: str) -> None:
     with _cfg["get_conn"]() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS fb_avisos_feriado (
             page_id TEXT, psid_hash TEXT, ts INTEGER, PRIMARY KEY (page_id, psid_hash))""")
-        if c.execute("SELECT 1 FROM fb_avisos_feriado WHERE page_id=? AND psid_hash=?",
-                     (page_id, quien)).fetchone():
+        if c.execute("SELECT 1 FROM fb_avisos_feriado WHERE page_id=? AND psid_hash=? AND ts > ?",
+                     (page_id, quien, int(time.time()) - 3 * 86400)).fetchone():   # 3 días: Navidad y Año Nuevo avisan por separado
             return
         if idioma not in ("es", "en"):
             fila = c.execute("SELECT idioma FROM fb_estado WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
@@ -1985,7 +1985,7 @@ def _avisar_feriado(page_id: str, psid: str, texto: str) -> None:
     mensaje = _cfg["aviso_feriado"](idioma)
     if mensaje and _enviar(page_id, psid, mensaje):
         with _cfg["get_conn"]() as c:
-            c.execute("INSERT OR IGNORE INTO fb_avisos_feriado VALUES (?,?,?)", (page_id, quien, int(time.time())))
+            c.execute("INSERT OR REPLACE INTO fb_avisos_feriado VALUES (?,?,?)", (page_id, quien, int(time.time())))
         _metrica(page_id, "respuestas")
 
 
@@ -2039,7 +2039,7 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         print(f"[messenger] {quien}: conversación pausada, no respondo", flush=True)
         return  # pidió que no le escriban
     if not forzar and not _abierto(page_id):
-        feriado = bool(_cfg.get("aviso_feriado", lambda: "")())
+        feriado = not _es_plumbing(page_id) and bool(_cfg.get("aviso_feriado", lambda: "")())
         if feriado and _cfg["es_baja"](texto):
             with _cfg["get_conn"]() as c:
                 c.execute("""INSERT INTO fb_estado (page_id, psid, pausado) VALUES (?,?,1)

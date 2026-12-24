@@ -753,21 +753,30 @@ PLUMBING_HOURS = {0: (7, 19), 1: (7, 19), 2: (7, 19), 3: (7, 19), 4: (7, 19), 5:
 def _horario(nicho: str = "dental") -> dict:
     return PLUMBING_HOURS if nicho == "plumbing" else BUSINESS_HOURS
 
-# Cierre de Thanksgiving 2026; las clínicas vuelven el lunes 30 a las 09:00 ET.
-# Acotado a este año: no altera el horario recurrente ni requiere otro despliegue.
-THANKSGIVING_CLOSE = BUSINESS_TZ.localize(datetime(2026, 11, 26))
-THANKSGIVING_REOPEN = BUSINESS_TZ.localize(datetime(2026, 11, 30, 9))
+# Cierres de las clínicas dentales por feriado, hora del Este (Edwar, 2026-12-24). Solo dental: plomería tiene su horario.
+# (cierra, reabre, motivo ES, motivo EN, reapertura ES, reapertura EN). OJO: no son los días libres del equipo (dias_libres.py).
+CIERRES = [
+    (BUSINESS_TZ.localize(datetime(2026, 12, 25)), BUSINESS_TZ.localize(datetime(2026, 12, 26, 9)),
+     "Navidad", "Christmas", "el sábado 26 de diciembre", "on Saturday, December 26,"),
+    (BUSINESS_TZ.localize(datetime(2026, 12, 31)), BUSINESS_TZ.localize(datetime(2027, 1, 2, 9)),
+     "Año Nuevo", "New Year's", "el sábado 2 de enero", "on Saturday, January 2,"),
+]
+
+
+def _cierre(now: datetime | None = None):
+    now = datetime.now(BUSINESS_TZ) if now is None else now
+    return next((c for c in CIERRES if c[0] <= now < c[1]), None)
 
 
 def aviso_feriado(lang: str = "es", now: datetime | None = None) -> str:
-    now = datetime.now(BUSINESS_TZ) if now is None else now
-    if not THANKSGIVING_CLOSE <= now < THANKSGIVING_REOPEN:
+    c = _cierre(now)
+    if not c:
         return ""
     if lang == "en":
-        return ("Our dental clinics are closed for Thanksgiving. "
-                "We'll reopen on Monday, November 30, at 9:00 a.m. Eastern time.")
-    return ("Nuestras clínicas dentales están cerradas por el feriado de Thanksgiving. "
-            "Volvemos a atender el lunes 30 de noviembre a las 9:00 a. m., hora del Este.")
+        return (f"Our dental clinics are closed for {c[3]}. We'll reopen {c[5]} at 9:00 a.m. Eastern time. "
+                "Message us or call us then and we'll be happy to help you.")
+    return (f"Nuestras clínicas dentales están cerradas por {c[2]}. Volvemos a atender {c[4]} a las 9:00 a. m., "
+            "hora del Este. Escríbenos o llámanos ese día y con gusto te ayudamos.")
 
 
 DAY_NAMES_ES = {0: "lunes", 1: "martes", 2: "miércoles", 3: "jueves", 4: "viernes", 5: "sábado", 6: "domingo"}
@@ -793,16 +802,16 @@ def get_next_open_label(lang: str = "es", nicho: str = "dental") -> str:
                 cuando = "tomorrow" if delta == 1 else f"on {DAY_NAMES_EN[d]}"
                 return f"{cuando} at {_hora_label(horas[d][0])} Central time"
         return "soon"
-    if aviso_feriado(lang, now):
-        return ("on Monday, November 30, at 9:00 a.m. Eastern time" if lang == "en"
-                else "el lunes 30 de noviembre a las 9:00 a. m., hora del Este")
+    c = _cierre(now)
+    if c:
+        return f"{c[5]} at 9:00 a.m. Eastern time" if lang == "en" else f"{c[4]} a las 9:00 a. m., hora del Este"
     # Same day: not open yet (before 9 AM)
     if BUSINESS_HOURS.get(now.weekday()) and now.hour < 9:
         return "hoy a las 9:00 AM" if lang != "en" else "today at 9:00 AM"
     # Next available day
     for delta in range(1, 8):
         candidate = now + timedelta(days=delta)
-        if BUSINESS_HOURS.get(candidate.weekday()):
+        if BUSINESS_HOURS.get(candidate.weekday()) and not _cierre(candidate.replace(hour=12)):
             if delta == 1:
                 return "mañana a las 9:00 AM" if lang != "en" else "tomorrow at 9:00 AM"
             if lang == "en":
@@ -1243,7 +1252,7 @@ def responder(req: ChatRequest) -> dict:
             return {"response": "", "action": "skip", "detected_zip": "", "motivo": "charla"}
 
     # El aviso de cierre no depende de una respuesta generada ni invita a llamar.
-    if aviso_feriado():
+    if not es_pl and aviso_feriado():
         lang = detect_language(text)
         if lang not in ("es", "en"):
             lang = get_subscriber_language(req.subscriber_id) or "es"
