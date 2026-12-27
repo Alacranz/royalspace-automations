@@ -789,30 +789,63 @@ def _marcar_no_disponible(page_id: str, psid: str) -> None:
     print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]} ya no está disponible en Messenger (#551): se deja de escribirle", flush=True)
 
 
-_spam_cache: dict = {}  # (page_id, psid) -> (en_spam, ts)
+_spam_cache: dict = {}  # page_id -> (psids en la carpeta de spam, ts)
+
+
+def _leer_carpeta_spam(page_id: str) -> set:
+    """PSIDs de los chats que Meta lista en la carpeta de spam de la página (los más recientes, hasta 500).
+    Lanza una excepción si Meta no responde bien."""
+    psids, url = set(), f"{GRAPH}/{page_id}/conversations"
+    params = {"platform": "messenger", "folder": "spam", "fields": "participants", "limit": 100,
+              "access_token": _token(page_id)}
+    for _ in range(5):
+        r = requests.get(url, timeout=10, params=params)
+        if r.status_code != 200:
+            raise RuntimeError(f"http {r.status_code}")
+        d = r.json() or {}
+        for conv in d.get("data", []):
+            psids |= {str(p.get("id")) for p in (conv.get("participants") or {}).get("data", [])}
+        url, params = (d.get("paging") or {}).get("next"), None
+        if not url:
+            break
+    psids.discard(str(page_id))
+    return psids
+
+
+def _spam_creible(page_id: str, psids: set) -> bool:
+    """Freno: si más de la mitad de los chats activos de las últimas 24 h salieran en spam, es que Meta está
+    devolviendo otra cosa y la lista no se usa."""
+    if not psids:
+        return True
+    with _cfg["get_conn"]() as c:
+        activos = {str(f[0]) for f in c.execute("SELECT psid FROM fb_estado WHERE page_id=? AND ult_usuario > ?",
+                                                (page_id, int(time.time()) - 86400)).fetchall()}
+    en_spam = len(activos & psids)
+    if en_spam >= 3 and en_spam * 2 > len(activos):
+        print(f"[messenger] carpeta spam …{str(page_id)[-4:]}: {en_spam} de {len(activos)} chats activos, "
+              f"no es creíble: se ignora", flush=True)
+        return False
+    return True
 
 
 def _en_spam(page_id: str, psid: str) -> bool:
     """True si el chat está en la carpeta de spam de la página (lo movió alguien del equipo o Meta).
     A esos chats no se les manda nada por iniciativa propia (recordatorios, reintentos, aviso de apertura).
-    Si la consulta falla, no se bloquea el envío (mejor un recordatorio de más que perder un paciente)."""
-    clave = (page_id, psid)
-    previo = _spam_cache.get(clave)
-    if previo and time.time() - previo[1] < 15 * 60:
-        return previo[0]
-    try:
-        r = requests.get(f"{GRAPH}/{page_id}/conversations", timeout=10, params={
-            "platform": "messenger", "folder": "spam", "user_id": psid, "fields": "id",
-            "access_token": _token(page_id)})
-        if r.status_code != 200:
-            print(f"[messenger] no se pudo revisar spam ({r.status_code}): se envía igual", flush=True)
-            return False
-        en_spam = bool(r.json().get("data"))
-    except Exception as e:
-        print(f"[messenger] error revisando spam: {type(e).__name__}", flush=True)
-        return False
-    _spam_cache[clave] = (en_spam, time.time())
-    return en_spam
+    Se lee la carpeta completa cada 15 min y se busca a la persona ahí. NO consultar con user_id: Meta ignora
+    folder=spam y devuelve el chat aunque no esté en spam (del 18 al 26-dic-2026 eso frenó casi todos los
+    recordatorios). Si la consulta falla, no se bloquea el envío."""
+    previo = _spam_cache.get(page_id)
+    if not previo or time.time() - previo[1] >= 15 * 60:
+        try:
+            psids = _leer_carpeta_spam(page_id)
+            if not _spam_creible(page_id, psids):
+                psids = set()
+        except Exception as e:
+            print(f"[messenger] no se pudo leer la carpeta spam …{str(page_id)[-4:]} ({type(e).__name__}): "
+                  f"se envía igual", flush=True)
+            psids = set()
+        previo = _spam_cache[page_id] = (psids, time.time())
+    return str(psid) in previo[0]
 
 
 def _saltar_si_spam(page_id: str, psid: str) -> bool:
@@ -832,15 +865,16 @@ def _saltar_si_spam(page_id: str, psid: str) -> bool:
 
 
 def _probar_spam() -> None:
-    """Al arrancar: confirma en los logs que la consulta de la carpeta spam funciona en cada página."""
+    """Al arrancar: deja en los logs cuántas personas hay en la carpeta de spam de cada página y a cuántos de los
+    chats activos de 24 h frenaría (debe ser casi ninguno)."""
     for pid in list(_tokens()):
         try:
-            r = requests.get(f"{GRAPH}/{pid}/conversations", timeout=10, params={
-                "platform": "messenger", "folder": "spam", "fields": "id", "limit": 25,
-                "access_token": _token(pid)})
-            n = len(r.json().get("data", [])) if r.status_code == 200 else "-"
-            print(f"[messenger] prueba carpeta spam página …{str(pid)[-4:]}: http {r.status_code}, chats en spam (máx 25): {n}",
-                  flush=True)
+            with _cfg["get_conn"]() as c:
+                activos = [f[0] for f in c.execute("SELECT psid FROM fb_estado WHERE page_id=? AND ult_usuario > ?",
+                                                   (pid, int(time.time()) - 86400)).fetchall()]
+            frenados = sum(_en_spam(pid, p) for p in activos)
+            print(f"[messenger] prueba carpeta spam …{str(pid)[-4:]}: {len(_spam_cache.get(pid, ((), 0))[0])} personas "
+                  f"en spam · frenaría {frenados} de {len(activos)} chats activos", flush=True)
         except Exception as e:
             print(f"[messenger] prueba carpeta spam …{str(pid)[-4:]}: {type(e).__name__}", flush=True)
 
