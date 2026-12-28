@@ -1,7 +1,8 @@
 """
 Revisor del bot de Messenger — Royalspace (lunes, miércoles y viernes).
 
-1. Pide al bot (Railway) su revisión: /messenger/revision → números, salud y lectura de conversaciones.
+1. Pide al bot (Railway) su revisión: /messenger/revision → números y salud. Sin lectura con IA desde 28-dic-2026: daba
+   consejos contra las reglas del bot y marcaba como falla respuestas correctas (se puede pedir a mano con analizar=1).
 2. Agrega cuántos llamantes se pierden en el IVR de CallGrid (no eligen idioma o no marcan el ZIP).
 3. Manda el reporte a Discord (#mod) para decidir qué arreglar.
 
@@ -33,7 +34,7 @@ def _dias_por_defecto() -> int:
 def revision_del_bot(dias: int) -> dict:
     base = (os.environ.get("WEBHOOK_STATS_URL") or "https://royalspace-automations-production.up.railway.app/stats")
     base = base.rsplit("/stats", 1)[0]
-    r = requests.get(f"{base}/messenger/revision", params={"dias": dias, "analizar": 1},
+    r = requests.get(f"{base}/messenger/revision", params={"dias": dias, "analizar": 0},
                      headers={"X-Api-Key": os.environ.get("STATS_API_KEY", "")}, timeout=240)
     r.raise_for_status()
     return r.json()
@@ -67,7 +68,19 @@ def _pct(a: int, b: int) -> str:
     return f"{100 * a / b:.0f}%" if b else "—"
 
 
-def armar_mensajes(rev: dict, ivr: dict | None, dias: int) -> list[str]:
+def costo_ia_mes() -> float | None:
+    """Gasto del bot en la API de Anthropic en lo que va de mes (USD)."""
+    url = os.environ.get("WEBHOOK_STATS_URL") or "https://royalspace-automations-production.up.railway.app/stats"
+    try:
+        r = requests.get(url, headers={"X-Api-Key": os.environ.get("STATS_API_KEY", "")}, timeout=45)
+        r.raise_for_status()
+        return float(r.json()["cost_month_usd"])
+    except Exception as e:
+        print(f"Costo de IA: {type(e).__name__}")
+        return None
+
+
+def armar_mensajes(rev: dict, ivr: dict | None, dias: int, costo: float | None = None) -> list[str]:
     n = rev["numeros"]["totales"]
     h = rev["handoffs"]
     conv = rev["conversaciones"]
@@ -115,24 +128,11 @@ def armar_mensajes(rev: dict, ivr: dict | None, dias: int) -> list[str]:
         t = ivr["total"]["unicos"]
         m1 += [f"IVR CallGrid       {t:>6} llamantes · sin idioma {ivr['sin_idioma']['unicos']} "
                f"({_pct(ivr['sin_idioma']['unicos'], t)}) · sin ZIP {ivr['sin_zip']['unicos']} ({_pct(ivr['sin_zip']['unicos'], t)})"]
+    if costo is not None:
+        m1.append(f"IA del bot este mes  ${costo:.2f}")
     m1.append("```")
 
-    mensajes = ["\n".join(m1)]
-    cal = rev.get("calidad") or {}
-    if cal.get("error"):
-        mensajes.append(f"⚠️ Lectura de conversaciones: {cal['error']}")
-    elif cal:
-        m2 = ["🔎 **Lo que vio el revisor en las conversaciones**", cal.get("resumen", ""), ""]
-        for x in cal.get("hallazgos", [])[:8]:
-            icono = {"alta": "🔴", "media": "🟠"}.get(x.get("gravedad"), "🟡")
-            m2.append(f"{icono} **{x.get('problema', '')}** ({x.get('veces', '?')}×) — {x.get('ejemplo', '')}\n"
-                      f"   ➜ {x.get('solucion', '')}")
-        if cal.get("objeciones_frecuentes"):
-            m2 += ["", "**Objeciones frecuentes:** " + " · ".join(cal["objeciones_frecuentes"][:6])]
-        if cal.get("ideas_para_mas_llamadas"):
-            m2 += ["", "**Ideas para más llamadas:**"] + [f"• {i}" for i in cal["ideas_para_mas_llamadas"][:5]]
-        mensajes.append("\n".join(m2))
-    return mensajes
+    return ["\n".join(m1)]
 
 
 def _partir(texto: str) -> list[str]:
@@ -163,7 +163,7 @@ def main() -> int:
         ivr = ivr_callgrid(dias)
     except Exception as e:
         print(f"CallGrid IVR: {type(e).__name__}: {e}")
-    mensajes = armar_mensajes(rev, ivr, dias) if rev else [error]
+    mensajes = armar_mensajes(rev, ivr, dias, costo_ia_mes()) if rev else [error]
     webhook = os.environ.get("DISCORD_WEBHOOK_MOD", "")
     for m in mensajes:
         for parte in _partir(m):

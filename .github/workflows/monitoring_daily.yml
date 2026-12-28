@@ -1,9 +1,11 @@
 name: Daily Cost Report — Dentista Latino
 
 on:
-  schedule:
-    # 7:00 AM VET (UTC-4) = 11:00 UTC — lunes a sábado
-    - cron: "0 11 * * 1-6"
+  # EN PAUSA desde 28-dic-2026 (pedido de Edwar). El dato útil (gasto de IA del bot) sale en el revisor del bot L-M-V.
+  # Para reactivar, quitar los # de abajo. Se puede correr a mano.
+  # schedule:
+  # 7:00 AM VET (UTC-4) = 11:00 UTC — lunes a sábado
+  # - cron: "0 11 * * 1-6"
   workflow_dispatch:
 
 env:

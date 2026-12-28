@@ -7,8 +7,10 @@ name: Executive Daily Brief
 # workflow_dispatch permite ejecutarlo manualmente en cualquier momento.
 
 on:
-  schedule:
-    - cron: "0 12 * * 1-6"    # 8:00 AM VET (UTC-4), lunes–sábado
+  # EN PAUSA desde 28-dic-2026 (pedido de Edwar). Lo reemplaza el reporte único de la mañana (royalspace-agentes, direccion/reporte).
+  # Para reactivar, quitar los # de abajo. Se puede correr a mano.
+  # schedule:
+  # - cron: "0 12 * * 1-6"    # 8:00 AM VET (UTC-4), lunes–sábado
   workflow_dispatch:
 
 env:

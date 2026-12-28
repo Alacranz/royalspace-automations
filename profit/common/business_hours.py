@@ -3,8 +3,8 @@ Verificación de horario laboral — Royalspace 2026
 
 Timezone: America/New_York (EST/EDT, equivalente a "Eastern Standard Time" de Windows)
 Horario:
-  Lunes-Viernes : 08:00 – 20:00
-  Sábado        : 08:00 – 14:00
+  Lunes-Viernes : 08:00 – 21:00
+  Sábado        : 08:00 – 15:00  (una hora más que la oficina: en verano NY = Caracas y el último reporte sale 8:05 pm / 2:05 pm)
   Domingo       : nunca
 
 Replica Test-BusinessWindow del PS1.
@@ -37,5 +37,5 @@ def is_business_hours(now: datetime | None = None) -> bool:
     if day == 6:               # Domingo
         return False
     if day == 5:               # Sábado
-        return 8 <= hour < 14
-    return 8 <= hour < 20      # Lunes-Viernes
+        return 8 <= hour < 15
+    return 8 <= hour < 21      # Lunes-Viernes

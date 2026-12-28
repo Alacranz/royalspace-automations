@@ -53,7 +53,6 @@ def load_config() -> dict:
 def run() -> None:
     config          = load_config()
     tz_name         = config.get("timezone", "America/New_York")
-    threshold       = config.get("invoice_threshold_usd", 0)
     reminder_buyers = [b for b in config["reminder_buyers"] if b.get("active", True)]
 
     ringba_token    = os.environ["RINGBA_API_TOKEN"]
@@ -146,7 +145,7 @@ def run() -> None:
                     print(f"  [CRM] Error updating revenue for {b['discord_name']}: {e}")
 
     # ── Build Discord messages ─────────────────────────────────────────────────
-    _send_revenue_report(discord_webhook, month_label, reminder_buyers, buyer_map, threshold)
+    _send_revenue_report(discord_webhook, month_label, reminder_buyers, buyer_map, minimos_por_buyer(config))
 
     if outstanding:
         _send_outstanding_report(discord_webhook, outstanding)
@@ -154,16 +153,23 @@ def run() -> None:
     print("\n[Reminders] Done.")
 
 
+def minimos_por_buyer(config: dict) -> dict[str, float]:
+    """Mínimo para facturar de cada buyer (el propio o, si no tiene, el general)."""
+    general = config.get("invoice_threshold_usd", 0)
+    return {b["discord_name"]: float(b.get("invoice_threshold_usd", general) or 0)
+            for b in config.get("auto_invoice_buyers") or []}
+
+
 def _send_revenue_report(
     webhook: str,
     month_label: str,
     buyers: list[dict],
     buyer_map: dict,
-    threshold: float = 0,
+    minimos: dict[str, float] | None = None,
 ) -> None:
-    threshold_label = f"  (threshold: ${threshold:,.0f})" if threshold > 0 else ""
+    minimos = minimos or {}
     lines = [
-        f"REVENUE POR BUYER — {month_label} (acumulado){threshold_label}",
+        f"REVENUE POR BUYER — {month_label} (acumulado)",
         "",
         f"{'Buyer':<22} {'Revenue':>10}  {'Calls':>6}  {'Conv':>5}  {'':}",
         "-" * 58,
@@ -177,7 +183,8 @@ def _send_revenue_report(
             calls = data["calls"]
             convs = data["conversions"]
             total += rev
-            flag  = f"  BAJO THRESHOLD" if threshold > 0 and rev < threshold else ""
+            minimo = minimos.get(b["discord_name"], 0)
+            flag  = f"  bajo mínimo ${minimo:,.0f}" if rev < minimo else ""
             lines.append(f"{b['discord_name']:<22} ${rev:>9,.2f}  {calls:>6}  {convs:>5}{flag}")
         else:
             lines.append(f"{b['discord_name']:<22} {'$0.00':>10}  {'—':>6}  {'—':>5}")

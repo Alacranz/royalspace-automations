@@ -82,6 +82,10 @@ def build_daily_report(title: str, rows: list[dict]) -> str:
     return msg
 
 
+def hubo_actividad(filas: list[dict]) -> bool:
+    return any(r["spend"] > 0 or r["payout"] > 0 for r in filas)
+
+
 def main() -> None:
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = json.load(f)
@@ -145,20 +149,18 @@ def main() -> None:
         else:
             external_rows.append(row)
 
-    # ── Enviar mensajes ────────────────────────────────────────────────────────
-    print("Enviando MB Internal Daily Summary...")
-    discord_send(
-        WEBHOOK_INTERNAL,
-        build_daily_report(f"MB INTERNAL DAILY SUMMARY - {report_date}", internal_rows),
-    )
+    # ── Enviar mensajes (solo si hubo actividad: domingos y días libres salía todo en $0) ──
+    enviados = 0
+    for grupo, webhook, filas in (("INTERNAL", WEBHOOK_INTERNAL, internal_rows),
+                                  ("EXTERNAL", WEBHOOK_EXTERNAL, external_rows)):
+        if not hubo_actividad(filas):
+            print(f"MB {grupo}: sin gasto ni payout ayer, no se envía.")
+            continue
+        print(f"Enviando MB {grupo} Daily Summary...")
+        discord_send(webhook, build_daily_report(f"MB {grupo} DAILY SUMMARY - {report_date}", filas))
+        enviados += 1
 
-    print("Enviando MB External Daily Summary...")
-    discord_send(
-        WEBHOOK_EXTERNAL,
-        build_daily_report(f"MB EXTERNAL DAILY SUMMARY - {report_date}", external_rows),
-    )
-
-    print("OK — 2 mensajes enviados a Discord.")
+    print(f"OK — {enviados} mensajes enviados a Discord.")
 
 
 if __name__ == "__main__":

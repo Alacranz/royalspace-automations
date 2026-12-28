@@ -66,11 +66,13 @@ def fmt(v: float) -> str:
     return f"${v:.2f}"
 
 
-def mb_status(mb_profit: float) -> str:
-    """Replica Get-MbStatus de royalspace_mb_alerts.ps1."""
+def mb_status(mb_profit: float, activo: bool = True) -> str:
+    """Replica Get-MbStatus de royalspace_mb_alerts.ps1. Sin gasto ni payout no hay nada que calificar."""
+    if not activo:
+        return "SIN ACTIV."
     if mb_profit <= -10:
         return "CRITICAL"
-    if mb_profit <= 0:
+    if mb_profit < 0:
         return "NEGATIVE"
     if mb_profit < 11:
         return "LOW"
@@ -97,7 +99,7 @@ def build_mb_alerts_report(title: str, rows: list[dict]) -> str:
         spend  = fmt(r["spend"]).rjust(8)
         share  = fmt(r["mb_share_amt"]).rjust(9)
         profit = fmt(r["mb_profit"]).rjust(8)
-        status = mb_status(r["mb_profit"]).rjust(10)
+        status = mb_status(r["mb_profit"], r["spend"] > 0 or r["payout"] > 0).rjust(10)
         lines.append(f"{name} {payout} {spend} {share} {profit} {status}")
 
     if not sorted_rows:
@@ -233,7 +235,7 @@ def main() -> None:
         "PRIVATE (Royalspace)",
         f"  Revenue : {fmt(priv_revenue)}",
         f"  Spend   : {fmt(priv_spend)}",
-        f"  Profit  : {fmt(priv_profit)}   [{mb_status(priv_profit)}]",
+        f"  Profit  : {fmt(priv_profit)}   [{mb_status(priv_profit, priv_spend > 0 or priv_revenue > 0)}]",
         "",
         f"RS from MB        : {fmt(mb_rs_profit)}",
         f"External Profit   : {fmt(ext_rs_profit)}",

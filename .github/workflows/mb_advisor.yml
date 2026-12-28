@@ -1,9 +1,11 @@
 name: Profit — MB Performance Advisor
 
 on:
-  schedule:
-    # 7:00 PM EST (23:00 UTC) lunes a viernes
-    - cron: "0 23 * * 1-5"
+  # EN PAUSA desde 28-dic-2026 (pedido de Edwar). Llegaba a los MB de 9:40 a 11:40 pm y la tendencia de 7 días está mal calculada (no resta el gasto y divide dos veces entre 7): corregir antes de reactivar.
+  # Para reactivar, quitar los # de abajo. Se puede correr a mano.
+  # schedule:
+  # 7:00 PM EST (23:00 UTC) lunes a viernes
+  # - cron: "0 23 * * 1-5"
   workflow_dispatch:
     inputs:
       force_run:
