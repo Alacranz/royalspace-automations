@@ -227,6 +227,7 @@ normalize_name(name) → strip() → remove "^\(\d+\)\s*" → lower()
 | 1800Dentist | mensual | 30 | activo |
 | UNIK | mensual | 30 | activo |
 | ClickDealer | mensual | 30 | activo |
+| Hypertarget | mensual | 15 | sin mínimo (pagó $325.65 de nov 2026) |
 | Aragon Advertising | dos por mes (1-15 y 16-fin) | 15 | `semi_monthly`, sin mínimo (`invoice_threshold_usd: 0`) |
 | OfferGlobe | semanal (lun-dom) | 14 | `weekly`, sin mínimo; `billing_weekly.yml`, lunes 10:35 VET |
 | Lead Smart | mensual | 0 | pagan antes del día 10; mínimo $10 |

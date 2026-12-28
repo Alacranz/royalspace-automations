@@ -91,6 +91,7 @@
       "discord_name": "Hypertarget",
       "billing_frequency": 1,
       "due_days": 15,
+      "invoice_threshold_usd": 0,
       "send_invoice": false,
       "active": true
     },
