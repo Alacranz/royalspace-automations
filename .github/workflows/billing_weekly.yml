@@ -1,0 +1,43 @@
+name: Billing — Facturas Semanales
+
+# Lunes 10:35 a. m. de Caracas: borradores de los buyers que pagan por semana (OfferGlobe, Net 14).
+# Revisa las últimas 4 semanas cerradas y crea solo las que falten; se puede repetir sin duplicar.
+
+on:
+  schedule:
+    - cron: "35 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: royalspace-billing-invoices
+  cancel-in-progress: false
+
+jobs:
+  facturar:
+    name: Generar facturas semanales
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: billing/requirements.txt
+      - run: pip install -r billing/requirements.txt
+      - name: Generar facturas
+        run: python billing/invoice_generator.py
+        env:
+          BILLING_MODE:                weekly
+          RINGBA_API_TOKEN:            ${{ secrets.RINGBA_API_TOKEN }}
+          RINGBA_ACCOUNT_ID:           ${{ secrets.RINGBA_ACCOUNT_ID }}
+          ZOHO_CLIENT_ID:              ${{ secrets.ZOHO_CLIENT_ID }}
+          ZOHO_CLIENT_SECRET:          ${{ secrets.ZOHO_CLIENT_SECRET }}
+          ZOHO_REFRESH_TOKEN:          ${{ secrets.ZOHO_REFRESH_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          BILLING_SPREADSHEET_ID:      ${{ secrets.BILLING_SPREADSHEET_ID }}
+          DISCORD_WEBHOOK_BILLING:     ${{ secrets.DISCORD_WEBHOOK_BILLING }}
+          CALLGRID_API_KEY:            ${{ secrets.CALLGRID_API_KEY }}
+          CALLGRID_ORG_ID:             ${{ secrets.CALLGRID_ORG_ID }}

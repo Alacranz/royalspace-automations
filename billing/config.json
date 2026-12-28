@@ -3,7 +3,6 @@
   "timezone": "America/Caracas",
   "invoice_due_days": 15,
   "invoice_threshold_usd": 500,
-
   "auto_invoice_buyers": [
     {
       "ringba_buyer_name": "Rex Direct",
@@ -36,7 +35,8 @@
       "billing_frequency": "semi_monthly",
       "due_days": 15,
       "send_invoice": false,
-      "active": true
+      "active": true,
+      "invoice_threshold_usd": 0
     },
     {
       "ringba_buyer_name": "1800Dentist",
@@ -92,9 +92,34 @@
       "due_days": 15,
       "send_invoice": false,
       "active": true
+    },
+    {
+      "ringba_buyer_name": "OfferGlobe",
+      "ringba_buyer_sub_id": "601",
+      "zoho_contact_name": "Offerglobe",
+      "zoho_item_name": "Dental",
+      "discord_name": "OfferGlobe",
+      "billing_frequency": "weekly",
+      "weekly_since": "2026-12-28",
+      "invoice_threshold_usd": 0,
+      "due_days": 14,
+      "send_invoice": false,
+      "active": true
+    },
+    {
+      "ringba_buyer_name": "Lead Smart",
+      "ringba_buyer_sub_id": "101",
+      "zoho_contact_name": "LeadSmart",
+      "zoho_item_name": "Pay per call",
+      "service_label": "Pay per call",
+      "discord_name": "Lead Smart",
+      "billing_frequency": 1,
+      "invoice_threshold_usd": 10,
+      "due_days": 0,
+      "send_invoice": false,
+      "active": true
     }
   ],
-
   "reminder_buyers": [
     {
       "ringba_buyer_name": "Aragon Advertising",
@@ -142,6 +167,18 @@
       "ringba_buyer_name": "Hypertarget Marketing",
       "ringba_buyer_sub_id": "502",
       "discord_name": "Hypertarget",
+      "active": true
+    },
+    {
+      "ringba_buyer_name": "OfferGlobe",
+      "ringba_buyer_sub_id": "601",
+      "discord_name": "OfferGlobe",
+      "active": true
+    },
+    {
+      "ringba_buyer_name": "Lead Smart",
+      "ringba_buyer_sub_id": "101",
+      "discord_name": "Lead Smart",
       "active": true
     }
   ]

@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.join(_ROOT, "profit"))      # for common.* imports
 
 from common.discord_client import send as discord_send  # noqa: E402
 from billing.zoho_client import (                        # noqa: E402
-    get_access_token, get_contact_id, get_contact_emails, create_invoice, send_invoice
+    get_access_token, get_contact_id, get_contact_emails, create_invoice, send_invoice, list_invoices
 )
 from billing.ringba_buyer import get_buyer_revenue, get_month_utc_range, get_half_month_utc_range, find_buyer_data  # noqa: E402
 from billing.payment_tracker import (                                # noqa: E402
@@ -101,6 +101,34 @@ def label_range_en(from_ym: str, to_ym: str) -> str:
     if fy == ty:
         return f"{MONTHS_EN[fm]}–{MONTHS_EN[tm]} {fy}"
     return f"{MONTHS_EN[fm]} {fy} – {MONTHS_EN[tm]} {ty}"
+
+
+def buyer_threshold(buyer: dict, default: float) -> float:
+    """Mínimo para facturar: el del buyer si lo tiene (0 = sin mínimo), si no el general."""
+    return buyer.get("invoice_threshold_usd", default)
+
+
+def existing_invoice(token: str, org_id: str, contact_id: str, reference: str) -> str:
+    """N° de la factura que ya tiene esa referencia (período), o "". Evita duplicar si se corre dos veces."""
+    for inv in list_invoices(token, org_id, contact_id=contact_id):
+        if inv.get("reference_number") == reference and inv.get("status") != "void":
+            return inv.get("invoice_number", "")
+    return ""
+
+
+def month_already_processed(state: dict, current_ym: str) -> bool:
+    """
+    True si este mes ya se facturó o ya se sumó al acumulado del buyer.
+    Sin esto, una segunda corrida del mismo mes sumaba doble (ClickDealer y MarketCall, jun-oct 2026).
+    """
+    return current_ym in (state.get("to_month"), state.get("last_invoice_month"))
+
+
+def completed_weeks(today: date, since: date, lookback: int = 4) -> list[tuple[date, date]]:
+    """Semanas lunes-domingo ya cerradas, de la más vieja a la más nueva, desde `since`."""
+    monday = today - timedelta(days=today.weekday())
+    weeks = [(monday - timedelta(days=7 * n), monday - timedelta(days=7 * n - 6)) for n in range(lookback, 0, -1)]
+    return [w for w in weeks if w[0] >= since]
 
 
 def _process_semi_monthly_buyer(
@@ -181,6 +209,12 @@ def _process_semi_monthly_buyer(
             continue
 
         try:
+            prev = existing_invoice(zoho_token, org_id, contact_id, f"Royalspace — {label_en}")
+            if prev:
+                print(f"  [Skip] {label_en} ya está facturado en {prev}")
+                results.append({"buyer": f"{display} ({tag})", "status": "YA FACTURADO", "revenue": revenue, "invoice": prev})
+                continue
+
             invoice = create_invoice(
                 token=zoho_token,
                 org_id=org_id,
@@ -249,7 +283,9 @@ def run() -> None:
     org_id    = config["zoho_org_id"]
     tz_name   = config.get("timezone", "America/New_York")
     threshold = config.get("invoice_threshold_usd", 0)
-    buyers    = [b for b in config["auto_invoice_buyers"] if b.get("active", True)]
+    weekly    = os.environ.get("BILLING_MODE", "monthly") == "weekly"
+    buyers    = [b for b in config["auto_invoice_buyers"]
+                 if b.get("active", True) and (b.get("billing_frequency") == "weekly") == weekly]
 
     # ── Secrets ───────────────────────────────────────────────────────────────
     ringba_token    = os.environ["RINGBA_API_TOKEN"]
@@ -266,6 +302,17 @@ def run() -> None:
 
     if dry_run:
         print("  *** DRY RUN — facturas se crean en Zoho pero NO se envian ***")
+
+    if weekly:
+        run_weekly(
+            buyers=buyers, org_id=org_id, dry_run=dry_run,
+            ringba_token=ringba_token, ringba_acct=ringba_acct,
+            callgrid_key=callgrid_key, callgrid_org=callgrid_org,
+            zoho_creds=(zoho_client_id, zoho_secret, zoho_refresh),
+            gsheets_creds=gsheets_creds, spreadsheet_id=spreadsheet_id,
+            discord_webhook=discord_webhook, today=datetime.now(EST).date(),
+        )
+        return
 
     # ── Previous month ─────────────────────────────────────────────────────────
     today        = datetime.now(pytz.timezone(tz_name)).date()
@@ -325,7 +372,7 @@ def run() -> None:
         if frequency == "semi_monthly":
             _process_semi_monthly_buyer(
                 buyer=buyer, year=year, month=month, tz_name=tz_name,
-                today=today, invoice_date=invoice_date, threshold=threshold,
+                today=today, invoice_date=invoice_date, threshold=buyer_threshold(buyer, threshold),
                 ringba_token=ringba_token, ringba_acct=ringba_acct,
                 callgrid_key=callgrid_key, callgrid_org=callgrid_org,
                 zoho_token=zoho_token, org_id=org_id, dry_run=dry_run,
@@ -339,6 +386,12 @@ def run() -> None:
         pending_revenue    = state["pending_revenue"]
         pending_from       = state["from_month"]    # "" or "YYYY-MM"
         months_accumulated = state["months_accumulated"]
+        min_invoice        = buyer_threshold(buyer, threshold)
+
+        if month_already_processed(state, current_ym):
+            print(f"  [Skip] {current_ym} ya fue procesado para {display} — no se suma ni se factura otra vez")
+            results.append({"buyer": display, "status": "YA PROCESADO", "revenue": pending_revenue, "invoice": ""})
+            continue
 
         # ── Get current month Ringba revenue ───────────────────────────────────
         buyer_data = find_buyer_data(buyer_map, ringba_sub_id)
@@ -362,7 +415,7 @@ def run() -> None:
         # ── Check if it's time to invoice ──────────────────────────────────────
         # Bimensual: only attempt invoice when months_accumulated+1 is multiple of frequency
         frequency_met = (new_months % frequency == 0)
-        threshold_met = (threshold <= 0 or total_revenue >= threshold)
+        threshold_met = (min_invoice <= 0 or total_revenue >= min_invoice)
 
         if not frequency_met:
             print(f"  [Skip] Frequency not met ({new_months}/{frequency} months) — accumulating")
@@ -380,13 +433,13 @@ def run() -> None:
             continue
 
         if not threshold_met:
-            print(f"  [Skip] Total ${total_revenue:,.2f} below threshold ${threshold:,.2f} — accumulating")
+            print(f"  [Skip] Total ${total_revenue:,.2f} below threshold ${min_invoice:,.2f} — accumulating")
             set_pending_state(
                 spreadsheet_id, gsheets_creds, display,
                 total_revenue, new_from, current_ym, new_months,
                 state["last_invoice_month"],
             )
-            results.append({"buyer": display, "status": f"ACUMULANDO ${total_revenue:,.2f} / ${threshold:,.0f}", "revenue": total_revenue, "invoice": ""})
+            results.append({"buyer": display, "status": f"ACUMULANDO ${total_revenue:,.2f} / ${min_invoice:,.0f}", "revenue": total_revenue, "invoice": ""})
             continue
 
         # ── Build invoice labels ───────────────────────────────────────────────
@@ -402,9 +455,16 @@ def run() -> None:
             contact_emails = get_contact_emails(zoho_token, org_id, contact_id)
             print(f"  [Zoho] Contact ID: {contact_id} | Emails: {len(contact_emails)} address(es)")
 
+            reference = f"Royalspace — {period_label_en}"
+            prev = existing_invoice(zoho_token, org_id, contact_id, reference)
+            if prev:
+                print(f"  [Skip] {period_label_en} ya está facturado en {prev}")
+                results.append({"buyer": display, "status": "YA FACTURADO", "revenue": total_revenue, "invoice": prev})
+                continue
+
             line_items = [{
                 "name":        item_name,
-                "description": f"Dental calls — {period_label_en}",
+                "description": f"{buyer.get('service_label', 'Dental calls')} — {period_label_en}",
                 "quantity":    1,
                 "rate":        round(total_revenue, 2),
             }]
@@ -416,7 +476,7 @@ def run() -> None:
                 invoice_date=invoice_date,
                 due_date=due_date_str,
                 line_items=line_items,
-                reference_number=f"Royalspace — {period_label_en}",
+                reference_number=reference,
             )
             invoice_number = invoice.get("invoice_number", "INV-??????")
             invoice_id     = invoice.get("invoice_id", "")
@@ -488,6 +548,97 @@ def run() -> None:
     _send_discord_summary(discord_webhook, current_ym, invoice_date, results)
 
     print("\n[Invoice Generator] Done.")
+
+
+def run_weekly(
+    *,
+    buyers: list[dict],
+    org_id: str,
+    dry_run: bool,
+    ringba_token: str,
+    ringba_acct: str,
+    callgrid_key: str,
+    callgrid_org: str,
+    zoho_creds: tuple[str, str, str],
+    gsheets_creds: str,
+    spreadsheet_id: str,
+    discord_webhook: str,
+    today: date,
+) -> None:
+    """
+    Facturas en borrador de los buyers que pagan por semana (lunes-domingo, hora del Este).
+    Revisa las últimas 4 semanas cerradas y crea solo las que falten, por si un lunes no corrió.
+    Si CallGrid falla no factura: con Ringba solo, el monto saldría incompleto.
+    """
+    if not buyers:
+        print("[Weekly] Ningún buyer semanal activo")
+        return
+    print("\n[Zoho] Getting access token...")
+    zoho_token = get_access_token(*zoho_creds)
+    results: list[dict] = []
+    maps: dict[tuple[date, date], dict] = {}
+
+    def week_map(start: date, end: date) -> dict:
+        if (start, end) not in maps:
+            start_utc = EST.localize(datetime(start.year, start.month, start.day)).astimezone(pytz.utc)
+            end_utc = EST.localize(datetime(end.year, end.month, end.day, 23, 59, 59)).astimezone(pytz.utc)
+            ringba = get_buyer_revenue(ringba_token, ringba_acct, start_utc, end_utc)
+            maps[(start, end)] = merge_buyer_maps(
+                ringba, get_callgrid_buyer_revenue(callgrid_key, callgrid_org, start, end))
+        return maps[(start, end)]
+
+    for buyer in buyers:
+        display = buyer["discord_name"]
+        contact_id = ""
+        for start, end in completed_weeks(today, date.fromisoformat(buyer["weekly_since"])):
+            label = f"{start:%d/%m}-{end:%d/%m/%Y}"
+            name = f"{display} {label[:11]}"
+            label_en = f"{MONTHS_EN[start.month]} {start.day} to {MONTHS_EN[end.month]} {end.day} {end.year}"
+            reference = f"Royalspace — {label_en}"
+            revenue = 0.0
+            try:
+                contact_id = contact_id or get_contact_id(zoho_token, org_id, buyer["zoho_contact_name"])
+                prev = existing_invoice(zoho_token, org_id, contact_id, reference)
+                if prev:
+                    print(f"  [Skip] {display} {label} ya está facturado en {prev}")
+                    continue
+                data = find_buyer_data(week_map(start, end), buyer["ringba_buyer_sub_id"])
+                revenue = round(data["revenue"], 2) if data else 0.0
+                print(f"  [{display}] {label}: ${revenue:,.2f}")
+                if revenue <= 0:
+                    continue
+                if revenue < buyer_threshold(buyer, 0):
+                    results.append({"buyer": name, "status": "BAJO UMBRAL", "revenue": revenue, "invoice": ""})
+                    continue
+                due = max(end + timedelta(days=buyer.get("due_days", 14)), today)
+                invoice = create_invoice(
+                    token=zoho_token, org_id=org_id, contact_id=contact_id,
+                    invoice_date=today.isoformat(), due_date=due.isoformat(),
+                    line_items=[{
+                        "name": buyer.get("zoho_item_name", "Dental"),
+                        "description": f"{buyer.get('service_label', 'Dental calls')} — {label_en}",
+                        "quantity": 1, "rate": revenue,
+                    }],
+                    reference_number=reference,
+                )
+                number = invoice.get("invoice_number", "INV-??????")
+                if buyer.get("send_invoice", False) and not dry_run:
+                    send_invoice(zoho_token, org_id, invoice["invoice_id"], get_contact_emails(zoho_token, org_id, contact_id))
+                log_invoice(
+                    spreadsheet_id=spreadsheet_id, creds_json=gsheets_creds, buyer_name=display,
+                    billed_month=f"Semana {label}", revenue=revenue, invoice_number=number,
+                    invoice_date=today.isoformat(), due_date=due.isoformat(),
+                )
+                results.append({"buyer": name, "status": "OK", "revenue": revenue, "invoice": number})
+            except Exception as e:
+                print(f"  [ERROR] {display} {label}: {e}")
+                results.append({"buyer": name, "status": f"ERROR: {type(e).__name__}", "revenue": revenue, "invoice": ""})
+
+    if results:
+        _send_discord_summary(discord_webhook, month_key(today.year, today.month), today.isoformat(), results)
+    if any(r["status"].startswith("ERROR") for r in results):
+        raise SystemExit("[Weekly] Hubo errores; revisar antes de la próxima corrida")
+    print("\n[Weekly] Done.")
 
 
 def _send_discord_summary(

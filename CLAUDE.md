@@ -227,13 +227,17 @@ normalize_name(name) → strip() → remove "^\(\d+\)\s*" → lower()
 | 1800Dentist | mensual | 30 | activo |
 | UNIK | mensual | 30 | activo |
 | ClickDealer | mensual | 30 | activo |
-| Aragon Advertising | bimensual | 15 | `billing_frequency: 2` |
+| Aragon Advertising | dos por mes (1-15 y 16-fin) | 15 | `semi_monthly`, sin mínimo (`invoice_threshold_usd: 0`) |
+| OfferGlobe | semanal (lun-dom) | 14 | `weekly`, sin mínimo; `billing_weekly.yml`, lunes 10:35 VET |
+| Lead Smart | mensual | 0 | pagan antes del día 10; mínimo $10 |
 
 ### Reglas de facturación
 - Factura del mes M se envía el **día 28 del mes M+1**
 - Plazo de pago: **15 días** (algunos buyers 30 días según tabla)
 - Threshold: **$500 mínimo** — si revenue < $500, acumular hasta superar el threshold
 - Acumulación persistida en Google Sheets tab `BILLING_STATE`
+- Cada buyer puede tener su propio mínimo con `invoice_threshold_usd` en `billing/config.json`
+- Repetir una corrida no suma ni duplica (desde 2026-12-28): mira `To Month`/`Last Invoice Month` y la referencia de la factura en Zoho
 - Facturas se crean como **borrador** en Zoho Books (no se envían automáticamente)
 
 ### Google Sheets
