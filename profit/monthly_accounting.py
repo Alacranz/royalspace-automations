@@ -132,10 +132,12 @@ def parse_month() -> tuple[int, int]:
     return int(parts[0]), int(parts[1])
 
 
+FIXED_UTC5 = pytz.FixedOffset(-300)
+
+
 def month_utc_range(year: int, month: int):
     # Usar UTC-5 fijo — Ringba UI muestra "(UTC-05:00) Eastern Time" con offset fijo,
     # sin ajuste DST. VET (UTC-4) desplazaba el rango 1 hora causando $~8 error.
-    FIXED_UTC5 = pytz.FixedOffset(-300)
     days  = monthrange(year, month)[1]
     start = FIXED_UTC5.localize(datetime(year, month, 1,    0,  0,  0)).astimezone(timezone.utc)
     end   = FIXED_UTC5.localize(datetime(year, month, days, 23, 59, 59)).astimezone(timezone.utc)
@@ -196,8 +198,10 @@ def fetch_ringba_payouts(start_utc, end_utc) -> dict[str, float]:
 
     if CALLGRID_API_KEY and CALLGRID_ORG_ID:
         try:
-            start_date = start_utc.astimezone(VET).date()
-            end_date   = end_utc.astimezone(VET).date()
+            # Fechas en la misma zona que month_utc_range (UTC-5). En VET el cierre del mes
+            # cae a las 00:59 del día 1 siguiente y CallGrid sumaba ese día completo (2026-12-28).
+            start_date = start_utc.astimezone(FIXED_UTC5).date()
+            end_date   = end_utc.astimezone(FIXED_UTC5).date()
             callgrid   = get_callgrid_summary(
                 CALLGRID_API_KEY, CALLGRID_ORG_ID, start_date, end_date,
                 report_timezone="America/Caracas",
