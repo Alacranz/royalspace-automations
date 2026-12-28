@@ -223,7 +223,7 @@ normalize_name(name) → strip() → remove "^\(\d+\)\s*" → lower()
 |---|---|---|---|
 | Rex Direct | mensual | 15 | activo |
 | Ray Advertising | mensual | 15 | activo |
-| MarketCall | mensual | 15 | activo |
+| MarketCall | mensual | 15 | sin mínimo. No "debe": el dinero queda en su panel hasta que Edwar lo retira. Sus facturas se marcan pagadas a la cuenta de Zoho "MarketCall - Saldo por retirar"; el retiro es una transferencia, no una venta |
 | 1800Dentist | mensual | 30 | activo |
 | UNIK | mensual | 30 | activo |
 | ClickDealer | mensual | 30 | activo |
