@@ -918,24 +918,27 @@ def start_github_scheduler() -> None:
 
     scheduler = AsyncIOScheduler()
 
-    # True Profit + MB Alerts — cada hora, horario laboral (L-V 8-19, S 8-13 EST)
-    # force_run="false" para que el script siga respetando is_business_hours()
-    scheduler.add_job(
-        dispatch_github_workflow,
-        CronTrigger(day_of_week="mon-fri", hour="8-19", minute=5, timezone="America/New_York"),
-        args=["profit_true_profit.yml"],
-        kwargs={"inputs": {"force_run": "false"}},
-        id="true_profit_weekday",
-        misfire_grace_time=600,
-    )
-    scheduler.add_job(
-        dispatch_github_workflow,
-        CronTrigger(day_of_week="sat", hour="8-13", minute=5, timezone="America/New_York"),
-        args=["profit_true_profit.yml"],
-        kwargs={"inputs": {"force_run": "false"}},
-        id="true_profit_saturday",
-        misfire_grace_time=600,
-    )
+    # True Profit + MB Alerts — 4 veces al día (L-V 11 am, 2, 5 y 8 pm VET; sábado 11 am y 2 pm). Antes era cada hora
+    # y llenaba #mod (28-dic-2026). force_run="false" para que el script siga respetando is_business_hours()
+    for dias, horas, job in (("mon-fri", "11,14,17,20", "true_profit_weekday"), ("sat", "11,14", "true_profit_saturday")):
+        scheduler.add_job(
+            dispatch_github_workflow,
+            CronTrigger(day_of_week=dias, hour=horas, minute=5, timezone="America/Caracas"),
+            args=["profit_true_profit.yml"],
+            kwargs={"inputs": {"force_run": "false"}},
+            id=job,
+            misfire_grace_time=600,
+        )
+
+    # Lunes por la mañana: contabilidad y cobros. Con `schedule:` de GitHub llegaban de noche o el martes.
+    for archivo, minuto in (("accounting_reminder.yml", 0), ("billing_reminders.yml", 5)):
+        scheduler.add_job(
+            dispatch_github_workflow,
+            CronTrigger(day_of_week="mon", hour=9, minute=minuto, timezone="America/Caracas"),
+            args=[archivo],
+            id=archivo.removesuffix(".yml"),
+            misfire_grace_time=1800,
+        )
 
     # MB Daily Summary — todos los días, 4:00 AM VET
     scheduler.add_job(
@@ -997,7 +1000,7 @@ def start_github_scheduler() -> None:
 
     scheduler.start()
     print("[github_dispatch] Scheduler externo iniciado (true_profit + mb_daily_summary + alertas meta/llamadas "
-          "+ revisor de Messenger L-M-V)")
+          "+ revisor de Messenger L-M-V + contabilidad y cobros los lunes)")
 
 
 # ── FastAPI ───────────────────────────────────────────────────────────────────

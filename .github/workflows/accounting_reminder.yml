@@ -1,12 +1,10 @@
 name: Contabilidad — Recordatorio Semanal
 
-# Cada lunes a las 9:00 AM EST (14:00 UTC).
+# Cada lunes a las 9 AM VET. Lo dispara el bot en Railway (manychat/main.py), no `schedule:` de GitHub, que llegaba tarde.
 # Solo envía un recordatorio a Discord #mod.
 # NO ejecuta cálculos ni toca el Sheet.
 
 on:
-  schedule:
-    - cron: "0 14 * * 1"   # 9:00 AM EST (UTC-5) · lunes
   workflow_dispatch:
 
 env:

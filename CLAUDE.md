@@ -44,16 +44,16 @@ royalspace-automations/
 │
 ├── .github/
 │   └── workflows/
-│       ├── profit_true_profit.yml         # cada hora, L-V 8-20 / S 8-14 EST — disparado desde Railway, no `schedule:`
+│       ├── profit_true_profit.yml         # L-V 11, 14, 17 y 20 h / S 11 y 14 h VET — disparado desde Railway
 │       ├── profit_mb_daily_summary.yml    # 4:00 AM VET diario (resumen de ayer) — disparado desde Railway, no `schedule:`
 │       ├── asistencia_diaria.yml          # L-V 10:30 AM VET
 │       ├── asistencia_mensual.yml         # día 1 de cada mes, 10:00 AM VET
 │       ├── billing_invoices.yml           # día 28 de cada mes (facturas NET)
-│       ├── billing_reminders.yml          # recordatorios de pago
-│       ├── monitoring_daily.yml           # diario: costos Railway/Anthropic
-│       ├── executive_brief.yml            # 8 AM VET L-S: brief ejecutivo
+│       ├── billing_reminders.yml          # lunes 9:05 VET (desde Railway)
+│       ├── monitoring_daily.yml           # EN PAUSA desde 28-dic-2026
+│       ├── executive_brief.yml            # EN PAUSA desde 28-dic-2026 (lo reemplaza el reporte único)
 │       ├── accounting_calculate.yml       # contabilidad semanal
-│       └── accounting_reminder.yml        # recordatorio contabilidad
+│       └── accounting_reminder.yml        # lunes 9:00 VET (desde Railway)
 │
 ├── profit/
 │   ├── config.json                    ← configuración sin secretos
@@ -101,6 +101,14 @@ royalspace-automations/
 - `profit/state/` — estado en tiempo de ejecución
 - `asistencia/Asistencia_*.xlsx`
 - `.env`, `__pycache__/`, `.venv/`
+
+---
+
+## Alertas de Discord (revisión del 28-dic-2026)
+
+- En pausa, se reactivan descomentando su `schedule:`: `monitoring_daily`, `executive_brief` y `mb_advisor` (este tiene mal la tendencia de 7 días).
+- MB sin gasto ni payout sale como `SIN ACTIV.`; el resumen de las 4 AM no se manda si todo está en $0.
+- `messenger_review` manda solo números, fallas reales y el gasto de IA del mes (sin lectura con IA).
 
 ---
 
@@ -325,7 +333,8 @@ trigger `schedule:` — solo `workflow_dispatch:`.
   arranca en el evento `startup` de FastAPI)
 - Requiere el secret `GH_PAT_TOKEN` también como **variable de entorno en Railway**
   (no solo en GitHub Secrets) — necesita permiso `Actions: write` sobre el repo
-- Horario: True Profit cada hora en horario laboral (L-V 8-19, S 8-13 EST);
+- Horario: True Profit L-V 11, 14, 17 y 20 h y S 11 y 14 h VET (antes cada hora);
+  contabilidad y cobros los lunes 9:00 y 9:05 VET;
   MB Daily Summary todos los días a las 4:00 AM VET
 - Alertas inteligentes (`profit_alerts.yml`, desde 2026-10-28), cada tipo en su
   propia fracción de hora para no juntarse con True Profit (:05):
