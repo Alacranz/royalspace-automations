@@ -88,6 +88,8 @@ def _read_pagos(spreadsheet) -> list[dict]:
     for row in rows[1:]:
         if len(row) < 9 or not row[1]:
             continue
+        if row[8].strip().upper() == "ANULADA":
+            continue  # factura repetida que no existe en Zoho: no suma en ningún total
         invoices.append({
             "fecha_factura":  row[0],
             "buyer":          row[1],
@@ -167,7 +169,8 @@ def _calc_buyers(invoices: list[dict], pending_state: list[dict]) -> list[dict]:
         elif inv["estado"] == "VENCIDO":
             buyers[b]["overdue"] += inv["revenue"]
         # Track latest invoice date
-        if inv["fecha_factura"] and inv["fecha_factura"] > buyers[b]["last_invoice"]:
+        nueva, ultima = _parse_date(inv["fecha_factura"]), _parse_date(buyers[b]["last_invoice"])
+        if nueva and (ultima is None or nueva > ultima):
             buyers[b]["last_invoice"] = inv["fecha_factura"]
 
     for s in pending_state:
