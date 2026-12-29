@@ -287,6 +287,51 @@ assert all(md._humano_activo(LUIS, f"n{k}") for k in range(3))                  
 entra("h9", "hola", 60, PAG); eco("h9", "Hola soy Angela", pag=PAG); assert not md._humano_activo(PAG, "h9")
 posts.clear(); md._contestar(PAG, "h9", "hola", "x7", forzar=True); assert salidas()
 
+# ── Recordatorios a tiempo: una fila por página, y se mira el estado al momento de mandar ──
+print("\n════ Recordatorios por página")
+OTRA = "483631408161200"
+md._abierto = lambda *a: True
+def filas(*f):
+    with main.get_conn() as c:
+        for t in ("fb_estado", "fb_humano", "fb_cola", "fb_cola_coment"): c.execute(f"DELETE FROM {t}")
+        for pg, u, m, n in f:
+            c.execute("INSERT INTO fb_estado (page_id, psid, ult_usuario, recordatorios, idioma) VALUES (?,?,?,?,'es')",
+                      (pg, u, int(time.time()) - m * 60, n))
+    posts.clear()
+quienes = lambda: {p["recipient"]["id"] for p in salidas()}
+filas((PAG, "q1", 35, 0), (OTRA, "q2", 35, 0))
+md._enviar_recordatorios(PAG); assert quienes() == {"q1"}
+posts.clear(); md._enviar_recordatorios(PAG); assert not salidas()
+md._enviar_recordatorios(OTRA); assert quienes() == {"q2"}
+# mientras sale el de q3, q4 escribe: a q4 no le llega el recordatorio y su cuenta queda en 0
+filas((PAG, "q3", 35, 0), (PAG, "q4", 35, 0))
+def escribe(s):
+    if s == 8:
+        with main.get_conn() as c: c.execute("UPDATE fb_estado SET ult_usuario=? WHERE psid='q4'", (int(time.time()),))
+md.time.sleep = escribe; md._enviar_recordatorios(PAG); assert quienes() == {"q3"}
+# q5 escribe justo mientras le sale el suyo: no se pisa su cuenta
+filas((PAG, "q5", 35, 0))
+def escribe5(s):
+    if s == 2:
+        with main.get_conn() as c: c.execute("UPDATE fb_estado SET ult_usuario=?, recordatorios=0 WHERE psid='q5'", (int(time.time()),))
+md.time.sleep = escribe5; md._enviar_recordatorios(PAG); md.time.sleep = lambda *a: None
+with main.get_conn() as c: assert c.execute("SELECT recordatorios FROM fb_estado WHERE psid='q5'").fetchone()[0] == 0
+# cola de la noche: si el bot se cae a mitad, los que faltan siguen en la cola
+filas()
+with main.get_conn() as c:
+    for u in ("k1", "k2", "k3"): c.execute("INSERT INTO fb_cola VALUES (?,?,?,?)", (PAG, u, "hola", int(time.time()) - 60))
+    c.execute("INSERT INTO fb_cola VALUES (?,?,?,?)", (OTRA, "k4", "hola", int(time.time()) - 60))
+real, vistos = md._contestar, []
+def cae(p, u, *a, **k):
+    vistos.append(u)
+    if len(vistos) == 2: raise SystemExit
+md._contestar = cae
+try: md._atender_cola(PAG)
+except SystemExit: pass
+md._contestar = lambda p, u, *a, **k: vistos.append(u)
+md._atender_cola(PAG); assert sorted(vistos) == ["k1", "k2", "k3"], vistos
+md._atender_cola(OTRA); assert vistos[-1] == "k4"; md._contestar = real
+
 # «Presiona 1» no queda en ningún texto fijo
 import json as _j, pathlib as _p, re as _re
 from manychat import filtros as _f

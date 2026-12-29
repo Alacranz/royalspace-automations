@@ -1864,12 +1864,20 @@ def _bucle_recordatorios() -> None:
         _prueba_recordatorio()
     except Exception as e:
         print(f"[messenger] error prueba: {type(e).__name__}", flush=True)
+    # Cada página lleva su propia fila (2026-12-29): con una sola para todas, los de 30 min llegaban hasta 2 h tarde.
+    # El ritmo por página no cambia: uno cada ~8 s, sin ráfagas.
+    for i, pid in enumerate(sorted(_tokens())):
+        threading.Thread(target=_bucle_pagina, args=(pid, i * 7), daemon=True).start()
+
+
+def _bucle_pagina(page_id: str, espera: int) -> None:
+    time.sleep(espera)  # que no arranquen todas a la vez
     while True:
-        time.sleep(300)
+        time.sleep(120)
         try:
-            _enviar_recordatorios()
+            _enviar_recordatorios(page_id)
         except Exception as e:
-            print(f"[messenger] error recordatorios: {type(e).__name__}", flush=True)
+            print(f"[messenger] error recordatorios …{str(page_id)[-4:]}: {type(e).__name__}", flush=True)
 
 
 _AVISO_APERTURA = {
@@ -1880,7 +1888,7 @@ _AVISO_APERTURA = {
 }
 
 
-def _avisar_apertura() -> None:
+def _avisar_apertura(pagina: str | None = None) -> None:
     """Al abrir, escribe a quienes nos contactaron fuera de horario (solo dentro de la ventana de 24 h)."""
     ahora = int(time.time())
     with _cfg["get_conn"]() as c:
@@ -1888,6 +1896,8 @@ def _avisar_apertura() -> None:
                              AND ult_usuario > ?""", (ahora - 23 * 3600 - 1800,)).fetchall()
         c.execute("UPDATE fb_estado SET avisar = 0 WHERE avisar = 1 AND ult_usuario <= ?", (ahora - 23 * 3600 - 1800,))
     for page_id, psid, idioma in filas:
+        if pagina and page_id != pagina:
+            continue
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id) \
                 or _humano_activo(page_id, psid):
             continue
@@ -1905,7 +1915,7 @@ def _avisar_apertura() -> None:
         print(f"[messenger] aviso de apertura a {hashlib.sha256(psid.encode()).hexdigest()[:8]} enviado={enviado}", flush=True)
 
 
-def _atender_cola() -> None:
+def _atender_cola(pagina: str | None = None) -> None:
     """Al abrir: la IA contesta lo que llegó fuera de horario. Si ya pasaron las 24 h de Meta, el chat
     queda con la etiqueta «Fuera de horario» para que lo atienda un MB (un humano sí puede hasta 7 días)."""
     ahora = int(time.time())
@@ -1913,14 +1923,14 @@ def _atender_cola() -> None:
         c.execute("CREATE TABLE IF NOT EXISTS fb_cola (page_id TEXT, psid TEXT, texto TEXT, ts INTEGER)")
         c.execute("CREATE TABLE IF NOT EXISTS fb_cola_coment (cid TEXT PRIMARY KEY, page_id TEXT, v TEXT, ts INTEGER)")
         filas = [f for f in c.execute("SELECT page_id, psid, GROUP_CONCAT(texto, '\n'), MAX(ts) FROM fb_cola "
-                                      "GROUP BY page_id, psid").fetchall() if _abierto(f[0])]
-        for f in filas:  # solo se saca de la cola lo de páginas cuyo horario ya abrió
-            c.execute("DELETE FROM fb_cola WHERE page_id = ? AND psid = ?", (f[0], f[1]))
+                                      "GROUP BY page_id, psid").fetchall() if _abierto(f[0]) and pagina in (None, f[0])]
         comentarios = [f for f in c.execute("SELECT cid, page_id, v, ts FROM fb_cola_coment").fetchall()
-                       if _abierto(f[1])]
-        for f in comentarios:
-            c.execute("DELETE FROM fb_cola_coment WHERE cid = ?", (f[0],))
+                       if _abierto(f[1]) and pagina in (None, f[1])]
+    # Cada uno sale de la cola al llegarle el turno: si el bot se reinicia a mitad, los demás siguen esperando.
     for page_id, psid, texto, ts in filas:
+        with _cfg["get_conn"]() as c:
+            if not c.execute("DELETE FROM fb_cola WHERE page_id = ? AND psid = ? AND ts <= ?", (page_id, psid, ts)).rowcount:
+                continue  # ya lo atendió una persona
         quien = hashlib.sha256(psid.encode()).hexdigest()[:8]
         if ahora - ts < 23 * 3600 + 1800:
             print(f"[messenger] {quien}: respondiendo lo que llegó fuera de horario", flush=True)
@@ -1930,6 +1940,9 @@ def _atender_cola() -> None:
             _metrica(page_id, "fuera_horario_a_mano")
             print(f"[messenger] {quien}: pasaron más de 24 h — etiqueta «Fuera de horario» para un MB", flush=True)
     for cid, page_id, v, ts in comentarios:
+        with _cfg["get_conn"]() as c:
+            if not c.execute("DELETE FROM fb_cola_coment WHERE cid = ?", (cid,)).rowcount:
+                continue
         if ahora - ts < 6 * 86400:  # Meta permite respuesta privada a un comentario hasta 7 días
             _comentario(page_id, json.loads(v), forzar=True)
 
@@ -1957,12 +1970,14 @@ def _historial_usuario(page_id: str, psid: str, texto: str) -> None:
     print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]}: una persona contestó primero, no respondo", flush=True)
 
 
-def _enviar_reintentos(ahora: int) -> None:
+def _enviar_reintentos(ahora: int, pagina: str | None = None) -> None:
     """A quien dijo que la llamada no entró: ~25 min después, «ya puedes intentarlo de nuevo» con el botón."""
     with _cfg["get_conn"]() as c:
         filas = c.execute("""SELECT page_id, psid, idioma, ult_usuario FROM fb_estado
                              WHERE pausado = 0 AND reintento > 0 AND reintento <= ?""", (ahora,)).fetchall()
     for page_id, psid, idioma, ult in filas:
+        if pagina and page_id != pagina:
+            continue
         if not _abierto(page_id):
             continue  # su horario aún no abre: se intenta en la próxima vuelta
         dentro = ahora - (ult or 0) < 23 * 3600 + 1800
@@ -1985,19 +2000,32 @@ def _enviar_reintentos(ahora: int) -> None:
         print(f"[messenger] reintento a {hashlib.sha256(psid.encode()).hexdigest()[:8]} enviado={enviado}", flush=True)
 
 
-def _enviar_recordatorios() -> None:
-    if not _algo_abierto():
+def _sigue_igual(page_id: str, psid: str, n: int, ult: int) -> bool:
+    with _cfg["get_conn"]() as c:
+        f = c.execute("SELECT recordatorios, ult_usuario, pausado, reintento FROM fb_estado WHERE page_id=? AND psid=?",
+                      (page_id, psid)).fetchone()
+    return bool(f) and (f[0], f[1], f[2], f[3]) == (n, ult, 0, 0)
+
+
+def _enviar_recordatorios(pagina: str | None = None) -> None:
+    """Una vuelta de avisos, cola de la noche, reintentos y recordatorios. Con `pagina`, solo los de esa página."""
+    if not (_abierto(pagina) if pagina else _algo_abierto()):
         return  # fuera de horario no se manda nada (cada página se revisa con el horario de su nicho)
-    _avisar_apertura()  # quienes quedaron marcados con la versión anterior
-    _atender_cola()
+    _avisar_apertura(pagina)  # quienes quedaron marcados con la versión anterior
+    _atender_cola(pagina)
     ahora = int(time.time())
-    _enviar_reintentos(ahora)
+    _enviar_reintentos(ahora, pagina)
     with _cfg["get_conn"]() as c:
         filas = c.execute("""SELECT page_id, psid, recordatorios, ult_usuario, idioma FROM fb_estado
                              WHERE pausado = 0 AND ult_usuario > ? AND recordatorios < ?
                                AND reintento = 0 AND reintento_env < ?""",
                           (ahora - 23 * 3600 - 1800, N_RECORDATORIOS, ahora - 50 * 60)).fetchall()
     for page_id, psid, n, ult, idioma in filas:
+        if pagina and page_id != pagina:
+            continue
+        ahora = int(time.time())
+        if not _sigue_igual(page_id, psid, n, ult):
+            continue  # escribió, se dio de baja o ya le llegó otro mientras esperaba turno: se ve en la próxima vuelta
         if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id) \
                 or _humano_activo(page_id, psid):
             continue
@@ -2052,8 +2080,9 @@ def _enviar_recordatorios() -> None:
                     texto = f"{texto}\n\n{pregunta[0]} (botones: {' / '.join(pregunta[1])})"
             _historial(page_id, psid, texto)
         with _cfg["get_conn"]() as c:
-            c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ?",
-                      (hecho, page_id, psid))
+            # Si escribió mientras salía este, su cuenta ya volvió a 0: no se pisa.
+            c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ? AND ult_usuario = ?",
+                      (hecho, page_id, psid, ult))
         print(f"[messenger] recordatorio {k + 1} a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
               f"({idioma}) enviado={enviado}", flush=True)
         time.sleep(8)  # espaciar envíos: nada de ráfagas

@@ -559,7 +559,7 @@ def log_tokens(input_tokens: int, output_tokens: int,
 
 @contextmanager
 def get_conn() -> Generator[sqlite3.Connection, None, None]:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)  # varias páginas escriben a la vez: espera su turno en vez de fallar
     conn.row_factory = sqlite3.Row
     try:
         yield conn
