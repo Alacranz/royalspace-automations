@@ -233,7 +233,9 @@ def entra(u, t, hace=0, pag=LUIS):
     with main.get_conn() as c:
         c.execute("INSERT OR REPLACE INTO fb_eventos (mid,page_id,psid_hash,ts,accion) VALUES (?,?,?,?,'x')",
                   (f"{u}{t}{time.time()}", pag, _h.sha256(u.encode()).hexdigest()[:16], int(time.time()) - hace))
-def eco(u, t, app=BAND, pag=LUIS): md._eco(pag, {"recipient": {"id": u}}, {"text": t, "app_id": app, "is_echo": True})
+def eco(u, t, app=BAND, pag=LUIS, sigue=False):
+    if not sigue: md._ecos_recientes.clear()
+    md._eco(pag, {"recipient": {"id": u}}, {"text": t, "app_id": app, "is_echo": True})
 def hist(u, pag=LUIS): return [(m["role"], m["content"]) for m in main.get_history(f"fb:{pag}:{u}")]
 def pasa(u, minutos):
     with main.get_conn() as c: c.execute("UPDATE fb_humano SET ts=ts-? WHERE psid=?", (minutos * 60, u))
@@ -270,6 +272,17 @@ assert not salidas() and "Llámanos ya mismo por favor." not in str(hist("h4"));
 eco("h3", "ok"); md._contestar(LUIS, "h3", "stop", "x6", forzar=True); pasa("h3", 31); posts.clear(); md._retomar_tras_humano(); assert not salidas()
 # charla rápida: estando Luis en el chat, contestar 1 s después del paciente también cuenta como suyo
 entra("h4", "y eso duele?", 1); pasa("h4", 20); eco("h4", "no"); pasa("h4", 20); assert md._humano_activo(LUIS, "h4")
+# envío masivo: a chats viejos, o a muchos a la vez, no cuenta como alguien atendiendo; Luis sigue teniendo el suyo
+entra("v1", "hola", 90000); eco("v1", "¡Feliz año!"); assert not md._humano_activo(LUIS, "v1")
+eco("h4", "sigo aquí"); atras("h4", 3600)
+with main.get_conn() as c: c.execute("UPDATE fb_humano SET inicio=inicio-600 WHERE psid='h4'")
+for k in range(6):
+    entra(f"m{k}", "hola", 600); eco(f"m{k}", "Promo", sigue=True)
+    if k == 0: md._contestar(LUIS, "m0", "me interesa", "x8", forzar=True)
+assert not any(md._humano_activo(LUIS, f"m{k}") for k in range(6)) and md._humano_activo(LUIS, "h4")
+posts.clear(); md._retomar_tras_humano(); assert {p["recipient"]["id"] for p in salidas()} == {"m0"}      # le contesta la IA ya
+for k in range(3): entra(f"n{k}", "hola", 600); eco(f"n{k}", "Hola", sigue=k > 0)
+assert all(md._humano_activo(LUIS, f"n{k}") for k in range(3))                       # tres chats seguidos a mano sí cuentan
 # en las demás páginas nada cambia
 entra("h9", "hola", 60, PAG); eco("h9", "Hola soy Angela", pag=PAG); assert not md._humano_activo(PAG, "h9")
 posts.clear(); md._contestar(PAG, "h9", "hola", "x7", forzar=True); assert salidas()

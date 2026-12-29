@@ -745,6 +745,25 @@ HUMANO_MIN = 30
 # persona del equipo ya está en el chat, todo lo que mande cuenta como suyo.
 AUTOMATICO_SEG = 5
 AUTOMATICO_SEG_INICIO = 12  # en el primer mensaje del chat (saludo del anuncio) se da más margen
+# Envíos masivos desde la bandeja (29-dic-2026: ~34 chats en 20 s, casi todos con días sin escribir): no es alguien
+# atendiendo. Se ignoran los chats donde el paciente no escribe hace más de un día y las ráfagas a varios chats a la vez.
+MASIVO_CHATS, MASIVO_SEG = 4, 15
+_ecos_recientes: list = []  # (ts, page_id, psid) de lo último que pareció escrito a mano
+
+
+def _es_masivo(page_id: str, psid: str, ahora: float) -> bool:
+    """True si la página le está escribiendo a varios chats casi al mismo tiempo. Libera los que ya se habían marcado."""
+    with _lock:
+        _ecos_recientes[:] = [e for e in _ecos_recientes if ahora - e[0] <= MASIVO_SEG] + [(ahora, page_id, psid)]
+        chats = {e[2] for e in _ecos_recientes if e[1] == page_id}
+    if len(chats) < MASIVO_CHATS:
+        return False
+    with _cfg["get_conn"]() as c:
+        _tabla_humano(c)
+        for p in chats:  # solo los marcados por esta ráfaga; lo que haya escrito el paciente lo retoma la IA enseguida
+            c.execute("UPDATE fb_humano SET ts=0 WHERE page_id=? AND psid=? AND inicio >= ?",
+                      (page_id, p, int(ahora) - MASIVO_SEG - 1))
+    return True
 
 
 def _sid(page_id: str, psid: str) -> str:
@@ -753,7 +772,11 @@ def _sid(page_id: str, psid: str) -> str:
 
 def _tabla_humano(c) -> None:
     c.execute("CREATE TABLE IF NOT EXISTS fb_humano (page_id TEXT, psid TEXT, ts INTEGER, pendiente TEXT DEFAULT '', "
-              "PRIMARY KEY (page_id, psid))")
+              "inicio INTEGER DEFAULT 0, PRIMARY KEY (page_id, psid))")
+    if "inicio" not in {f[1] for f in c.execute("PRAGMA table_info(fb_humano)")}:
+        c.execute("ALTER TABLE fb_humano ADD COLUMN inicio INTEGER DEFAULT 0")
+        # Los marcados por error con el envío masivo del 29-dic-2026 (14:57–14:59 UTC) quedan libres.
+        c.execute("UPDATE fb_humano SET ts=0 WHERE ts BETWEEN 1798556220 AND 1798556370")
 
 
 def _humano_activo(page_id: str, psid: str) -> bool:
@@ -781,10 +804,14 @@ def _eco_humano(page_id: str, psid: str, msg: dict, app: str) -> None:
         print(f"[messenger] eco automático en …{page_id[-4:]} · chat {quien[:8]} · app {app or '-'} · "
               f"{'sin mensajes previos' if seg is None else f'{seg} s después'}", flush=True)
         return
+    if not _humano_activo(page_id, psid) and seg > 24 * 3600 or _es_masivo(page_id, psid, time.time()):
+        print(f"[messenger] eco masivo o a un chat viejo en …{page_id[-4:]} · chat {quien[:8]} · {seg} s después: "
+              f"el bot sigue normal", flush=True)
+        return
     texto = (msg.get("text") or "").strip() or "[imagen o archivo adjunto]"
     with _cfg["get_conn"]() as c:
         _tabla_humano(c)
-        f = c.execute("SELECT ts, pendiente FROM fb_humano WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+        f = c.execute("SELECT ts, pendiente, inicio FROM fb_humano WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
         nueva = not (f and ahora - f[0] < HUMANO_MIN * 60)
         # Lo que el paciente había escrito ya lo está atendiendo la persona: al historial, y fuera de las colas del bot.
         c.execute("CREATE TABLE IF NOT EXISTS fb_cola (page_id TEXT, psid TEXT, texto TEXT, ts INTEGER)")
@@ -794,7 +821,8 @@ def _eco_humano(page_id: str, psid: str, msg: dict, app: str) -> None:
         for t in previos:
             c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'user', ?)", (_sid(page_id, psid), t))
         c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'assistant', ?)", (_sid(page_id, psid), texto))
-        c.execute("INSERT OR REPLACE INTO fb_humano VALUES (?,?,?,'')", (page_id, psid, ahora))
+        c.execute("INSERT OR REPLACE INTO fb_humano (page_id, psid, ts, pendiente, inicio) VALUES (?,?,?,'',?)",
+                  (page_id, psid, ahora, ahora if nueva else f[2]))
         c.execute("UPDATE fb_estado SET reintento=0, avisar=0 WHERE page_id=? AND psid=?", (page_id, psid))
     if nueva:
         _metrica(page_id, "humano_atiende")
