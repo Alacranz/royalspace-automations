@@ -574,7 +574,7 @@ def get_history(subscriber_id: str) -> list[dict]:
             """
             SELECT role, content, created_at FROM messages
             WHERE subscriber_id = ?
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ?
             """,
             (subscriber_id, MAX_HISTORY),

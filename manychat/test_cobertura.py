@@ -99,6 +99,7 @@ charla("ManyChat no cambia", "12345", ("no contestan 90605", "IA")); assert not 
 
 # Messenger de punta a punta, con los envíos simulados
 env = []
+_enviar_real, _boton_real, _preguntar_real = md._enviar, md._boton_llamar, md._preguntar
 md._enviar = lambda p, u, t: env.append(("texto", t)) or True
 md._boton_llamar = lambda p, u, i, t="", w="": env.append(("boton", t)) or True
 md._etiquetar = lambda p, u, e, reintento=True: env.append(("etiqueta", e)) or True
@@ -209,6 +210,69 @@ md.threading.Thread = hilo
 with main.get_conn() as c:
     assert [r[0] for r in c.execute("SELECT recordatorios FROM fb_estado ORDER BY psid")] == [0, 1, 3, 4, 2, 4]
 md._es_plumbing = md._es_plumbing_real
+
+# ── Pausa cuando una persona atiende el chat (solo Dental Care Professionals) ──
+print("\n════ Persona atendiendo")
+LUIS, BAND = "231985673330880", 263902037430900
+assert md.PAGINAS_PAUSA_HUMANO == {LUIS}
+import hashlib as _h
+real_env, real_bot = _enviar_real, _boton_real
+posts = []
+class _R:
+    status_code, text = 200, ""
+    def json(self): return {}
+md.requests.post = lambda url, **k: posts.append(k.get("json") or {}) or _R()
+md._enviar, md._boton_llamar, md._preguntar = real_env, real_bot, _preguntar_real
+md._token = lambda p: "t"; md._telefono = lambda *a, **k: "+18440000000"
+salidas = lambda: [p for p in posts if "message" in p]
+class _Ya:  # las tareas en segundo plano corren en el momento: la prueba no depende de la velocidad
+    def __init__(self, target=None, args=(), daemon=None, **k): self.f = lambda: target(*args)
+    def start(self): self.f()
+md.threading.Thread = _Ya
+def entra(u, t, hace=0, pag=LUIS):
+    with main.get_conn() as c:
+        c.execute("INSERT OR REPLACE INTO fb_eventos (mid,page_id,psid_hash,ts,accion) VALUES (?,?,?,?,'x')",
+                  (f"{u}{t}{time.time()}", pag, _h.sha256(u.encode()).hexdigest()[:16], int(time.time()) - hace))
+def eco(u, t, app=BAND, pag=LUIS): md._eco(pag, {"recipient": {"id": u}}, {"text": t, "app_id": app, "is_echo": True})
+def hist(u, pag=LUIS): return [(m["role"], m["content"]) for m in main.get_history(f"fb:{pag}:{u}")]
+def pasa(u, minutos):
+    with main.get_conn() as c: c.execute("UPDATE fb_humano SET ts=ts-? WHERE psid=?", (minutos * 60, u))
+ia("Claro, llámanos ahora.")
+# saludo automático del anuncio, y respuesta automática pegada al primer mensaje: el bot sigue normal
+eco("h1", "¡Hola! ¿En qué ayudamos?"); assert not md._humano_activo(LUIS, "h1")
+entra("h1", "info", 2); eco("h1", "Gracias por escribir"); assert not md._humano_activo(LUIS, "h1")
+md._contestar(LUIS, "h1", "info", "x1", forzar=True); assert salidas()
+def atras(u, seg):
+    with main.get_conn() as c: c.execute("UPDATE fb_eventos SET ts=ts-? WHERE psid_hash=?", (seg, _h.sha256(u.encode()).hexdigest()[:16]))
+# el propio bot no cuenta como persona
+atras("h1", 60); eco("h1", "Claro", app=int(md.NUESTRA_APP)); assert not md._humano_activo(LUIS, "h1")
+# escribe Luis: silencio total en ese chat, y solo en ese
+eco("h1", "Hola, soy Luis"); assert md._humano_activo(LUIS, "h1") and not md._humano_activo(LUIS, "h2")
+posts.clear(); md._contestar(LUIS, "h1", "cuanto cuesta", "x2", forzar=True); md._mandar_tarjeta(LUIS, "h1", "es"); assert not salidas()
+with main.get_conn() as c: c.execute("UPDATE fb_estado SET ult_usuario=ult_usuario-2000 WHERE psid='h1'")
+md._enviar_recordatorios(); assert not salidas()                                   # ni recordatorios
+md._contestar(LUIS, "h2", "hola info", "x3", forzar=True); assert salidas() and all(p["recipient"]["id"] == "h2" for p in salidas())
+# desde el celular puede llegar sin app_id: también cuenta
+entra("h3", "hola", 60); eco("h3", "dime", app=None); assert md._humano_activo(LUIS, "h3")
+# Luis contesta: lo anotado pasa al historial y no lo repite la IA al terminar la pausa
+eco("h1", "Depende de la clínica"); assert hist("h1")[-3:] == [("assistant", "Hola, soy Luis"), ("user", "cuanto cuesta"), ("assistant", "Depende de la clínica")], hist("h1")
+pasa("h1", 31); posts.clear(); md._retomar_tras_humano(); assert not salidas()
+# el paciente queda esperando y Luis no vuelve: a los 30 min contesta la IA
+eco("h1", "ya te digo"); md._contestar(LUIS, "h1", "sigues ahi", "x4", forzar=True); pasa("h1", 29); posts.clear(); md._retomar_tras_humano(); assert not salidas()
+pasa("h1", 2); md._retomar_tras_humano(); assert salidas() and hist("h1")[-2] == ("user", "sigues ahi"), hist("h1")
+posts.clear(); md._retomar_tras_humano(); assert not salidas()                       # una sola vez
+# Luis contesta mientras la IA está pensando: la de la IA no sale
+entra("h4", "hola", 60)
+def lenta(**k): eco("h4", "Te ayudo yo"); return R("Llámanos ya mismo por favor.")
+main._client.messages.create = lenta; posts.clear(); md._contestar(LUIS, "h4", "quiero implantes", "x5", forzar=True)
+assert not salidas() and "Llámanos ya mismo por favor." not in str(hist("h4")); ia("Claro, llámanos ahora.")
+# «no me escriban más» durante la pausa se respeta
+eco("h3", "ok"); md._contestar(LUIS, "h3", "stop", "x6", forzar=True); pasa("h3", 31); posts.clear(); md._retomar_tras_humano(); assert not salidas()
+# charla rápida: estando Luis en el chat, contestar 1 s después del paciente también cuenta como suyo
+entra("h4", "y eso duele?", 1); pasa("h4", 20); eco("h4", "no"); pasa("h4", 20); assert md._humano_activo(LUIS, "h4")
+# en las demás páginas nada cambia
+entra("h9", "hola", 60, PAG); eco("h9", "Hola soy Angela", pag=PAG); assert not md._humano_activo(PAG, "h9")
+posts.clear(); md._contestar(PAG, "h9", "hola", "x7", forzar=True); assert salidas()
 
 # «Presiona 1» no queda en ningún texto fijo
 import json as _j, pathlib as _p, re as _re

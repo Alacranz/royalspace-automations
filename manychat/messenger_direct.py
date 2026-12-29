@@ -124,6 +124,7 @@ def _purgar(c) -> None:
     """Política de privacidad: el historial se guarda máximo 90 días."""
     for sql, args in (("DELETE FROM messages WHERE created_at < datetime('now', '-90 days')", ()),
                       ("DELETE FROM fb_eventos WHERE ts < ?", (int(time.time()) - 90 * 86400,)),
+                      ("DELETE FROM fb_humano WHERE ts < ?", (int(time.time()) - 7 * 86400,)),
                       ("DELETE FROM fb_avisos_feriado WHERE ts < ?", (int(time.time()) - 7 * 86400,))):
         try:
             c.execute(sql, args)
@@ -733,9 +734,121 @@ NUESTRA_APP = os.environ.get("META_APP_ID") or "1147303537768031"
 APP_MANYCHAT = "532160876956612"
 
 
+# ── Pausa mientras una persona del equipo atiende el chat (2026-12-29, prueba en una sola página) ──────────────────
+# Cuando el dueño de la página escribe en un chat, el bot no manda nada en ESE chat hasta que pasen HUMANO_MIN minutos
+# sin que la persona del equipo escriba (cada mensaje suyo reinicia la cuenta). Lo que escriba el paciente mientras
+# tanto queda anotado: si nadie se lo contestó al terminar la pausa, lo contesta la IA.
+PAGINAS_PAUSA_HUMANO = {"231985673330880"}  # Dental Care Professionals (Luis)
+HUMANO_MIN = 30
+# Los automáticos de Meta (saludo del anuncio, preguntas frecuentes) llegan con el MISMO app_id que lo escrito a mano en
+# la bandeja. Se distinguen por el momento: salen antes del primer mensaje del paciente o pegados a uno suyo. Si la
+# persona del equipo ya está en el chat, todo lo que mande cuenta como suyo.
+AUTOMATICO_SEG = 5
+AUTOMATICO_SEG_INICIO = 12  # en el primer mensaje del chat (saludo del anuncio) se da más margen
+
+
+def _sid(page_id: str, psid: str) -> str:
+    return f"fb:{page_id}:{psid}"
+
+
+def _tabla_humano(c) -> None:
+    c.execute("CREATE TABLE IF NOT EXISTS fb_humano (page_id TEXT, psid TEXT, ts INTEGER, pendiente TEXT DEFAULT '', "
+              "PRIMARY KEY (page_id, psid))")
+
+
+def _humano_activo(page_id: str, psid: str) -> bool:
+    """¿Alguien del equipo escribió en este chat hace menos de HUMANO_MIN minutos?"""
+    if page_id not in PAGINAS_PAUSA_HUMANO:
+        return False
+    try:
+        with _cfg["get_conn"]() as c:
+            _tabla_humano(c)
+            f = c.execute("SELECT ts FROM fb_humano WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+        return bool(f and time.time() - f[0] < HUMANO_MIN * 60)
+    except Exception as e:
+        print(f"[messenger] error al mirar si atiende una persona: {type(e).__name__}", flush=True)
+        return False
+
+
+def _eco_humano(page_id: str, psid: str, msg: dict, app: str) -> None:
+    """La página mandó un mensaje que no es del bot: si lo escribió una persona, el bot se aparta de ese chat."""
+    quien, ahora = hashlib.sha256(psid.encode()).hexdigest(), int(time.time())
+    with _cfg["get_conn"]() as c:
+        f = c.execute("SELECT MAX(ts), COUNT(*) FROM fb_eventos WHERE page_id=? AND psid_hash=?", (page_id, quien[:16])).fetchone()
+    seg = ahora - f[0] if f and f[0] else None
+    margen = AUTOMATICO_SEG_INICIO if f and f[1] <= 1 else AUTOMATICO_SEG
+    if (seg is None or seg < margen) and not _humano_activo(page_id, psid):
+        print(f"[messenger] eco automático en …{page_id[-4:]} · chat {quien[:8]} · app {app or '-'} · "
+              f"{'sin mensajes previos' if seg is None else f'{seg} s después'}", flush=True)
+        return
+    texto = (msg.get("text") or "").strip() or "[imagen o archivo adjunto]"
+    with _cfg["get_conn"]() as c:
+        _tabla_humano(c)
+        f = c.execute("SELECT ts, pendiente FROM fb_humano WHERE page_id=? AND psid=?", (page_id, psid)).fetchone()
+        nueva = not (f and ahora - f[0] < HUMANO_MIN * 60)
+        # Lo que el paciente había escrito ya lo está atendiendo la persona: al historial, y fuera de las colas del bot.
+        c.execute("CREATE TABLE IF NOT EXISTS fb_cola (page_id TEXT, psid TEXT, texto TEXT, ts INTEGER)")
+        previos = [t for t, in c.execute("SELECT texto FROM fb_cola WHERE page_id=? AND psid=? ORDER BY ts", (page_id, psid))]
+        previos += [f[1]] if f and f[1] else []
+        c.execute("DELETE FROM fb_cola WHERE page_id=? AND psid=?", (page_id, psid))
+        for t in previos:
+            c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'user', ?)", (_sid(page_id, psid), t))
+        c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'assistant', ?)", (_sid(page_id, psid), texto))
+        c.execute("INSERT OR REPLACE INTO fb_humano VALUES (?,?,?,'')", (page_id, psid, ahora))
+        c.execute("UPDATE fb_estado SET reintento=0, avisar=0 WHERE page_id=? AND psid=?", (page_id, psid))
+    if nueva:
+        _metrica(page_id, "humano_atiende")
+    print(f"[messenger] PERSONA ATENDIENDO …{page_id[-4:]} · chat {quien[:8]} · app {app or '-'} · {seg} s después: "
+          f"el bot se aparta {HUMANO_MIN} min", flush=True)
+
+
+def _anotar_para_humano(page_id: str, psid: str, texto: str) -> None:
+    """El paciente escribió mientras lo atiende una persona: el bot no contesta, solo lo anota."""
+    baja = bool(texto and _cfg.get("es_baja") and _cfg["es_baja"](texto))
+    ahora = int(time.time())
+    with _cfg["get_conn"]() as c:
+        _tabla_humano(c)
+        c.execute("UPDATE fb_humano SET pendiente = CASE WHEN pendiente='' THEN ? ELSE pendiente || char(10) || ? END "
+                  "WHERE page_id=? AND psid=?", (texto, texto, page_id, psid))
+        c.execute("""INSERT INTO fb_estado (page_id, psid, ult_usuario, recordatorios) VALUES (?,?,?,0)
+                     ON CONFLICT(page_id, psid) DO UPDATE SET ult_usuario=excluded.ult_usuario, recordatorios=0, reintento=0""",
+                  (page_id, psid, ahora))
+        if baja:
+            c.execute("UPDATE fb_estado SET pausado=1 WHERE page_id=? AND psid=?", (page_id, psid))
+    _metrica(page_id, "callado_por_humano")
+    print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]}: lo atiende una persona, no respondo", flush=True)
+
+
+def _retomar_tras_humano() -> None:
+    """Terminó la pausa y el último mensaje del paciente quedó sin respuesta: lo contesta la IA."""
+    ahora = int(time.time())
+    with _cfg["get_conn"]() as c:
+        _tabla_humano(c)
+        filas = [f for f in c.execute("SELECT page_id, psid, pendiente FROM fb_humano WHERE pendiente != '' AND ts <= ?",
+                                      (ahora - HUMANO_MIN * 60,)).fetchall() if _abierto(f[0])]
+        for f in filas:
+            c.execute("UPDATE fb_humano SET pendiente='' WHERE page_id=? AND psid=?", (f[0], f[1]))
+        ult = {(f[0], f[1]): c.execute("SELECT ult_usuario, pausado FROM fb_estado WHERE page_id=? AND psid=?",
+                                       (f[0], f[1])).fetchone() for f in filas}
+    for page_id, psid, texto in filas:
+        e = ult[(page_id, psid)]
+        if not e or e[1] or ahora - (e[0] or 0) > 23 * 3600 + 1800:
+            continue  # pidió que no le escriban, o ya se cerró la ventana de 24 h de Meta
+        print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]}: quedó sin respuesta, retoma la IA", flush=True)
+        _metrica(page_id, "retomado_tras_humano")
+        _contestar(page_id, psid, texto, f"humano-{ahora}", forzar=True)
+
+
 def _eco(page_id: str, ev: dict, msg: dict) -> None:
     """Si ManyChat le escribió a esta persona, ese chat sigue siendo suyo: no respondemos encima."""
     app = str(msg.get("app_id") or "")
+    destino = str((ev.get("recipient") or {}).get("id", ""))
+    if page_id in PAGINAS_PAUSA_HUMANO and destino and app not in (NUESTRA_APP, APP_MANYCHAT):
+        try:
+            _eco_humano(page_id, destino, msg, app)
+        except Exception as e:
+            print(f"[messenger] error en eco humano: {type(e).__name__}", flush=True)
+        return
     if app != APP_MANYCHAT:
         if app and app != NUESTRA_APP and _es_plumbing(page_id):
             # Saludo automático de la plantilla del anuncio (Meta): dice si el anuncio era de plomería o de HVAC.
@@ -889,10 +1002,14 @@ def _probar_spam() -> None:
 
 def _fallo(page_id: str, psid: str) -> str:
     """Nombre de la métrica para un envío que no salió."""
+    if _humano_activo(page_id, psid):
+        return "frenado_por_humano"
     return "no_disponible" if (page_id, psid) in _no_disp else "errores_envio"
 
 
 def _enviar(page_id: str, psid: str, texto: str) -> bool:
+    if _humano_activo(page_id, psid):
+        return False  # una persona del equipo está atendiendo este chat
     token = _token(page_id)
     if not token:
         print(f"[messenger] sin token para la página {page_id}", flush=True)
@@ -981,6 +1098,8 @@ def _landing(page_id: str, idioma: str) -> str:
 
 def _boton_llamar(page_id: str, psid: str, idioma: str, texto: str = "", web: str = "") -> bool:
     """Tarjeta igual a la de ManyChat: '📞 CALL NOW' + botón con el número de ESA página."""
+    if _humano_activo(page_id, psid):
+        return False
     # Incluye las tarjetas que quedaron programadas antes de que empezara el cierre.
     if not _es_plumbing(page_id) and _cfg.get("aviso_feriado", lambda: "")():
         return False
@@ -1404,6 +1523,8 @@ def _pregunta_del_dia(idioma: str, minutos: int, page_id: str = "", psid: str = 
 def _preguntar(page_id: str, psid: str, texto: str, opciones: list[str]) -> bool:
     """Tarjeta con botones de opción (como el del teléfono, máx. 3). Al tocar uno, Messenger lo muestra como
     mensaje de la persona y nos llega como postback (cuenta como respuesta: reabre las 24 h)."""
+    if _humano_activo(page_id, psid):
+        return False
     token = _token(page_id)
     if not token:
         return False
@@ -1728,7 +1849,8 @@ def _avisar_apertura() -> None:
                              AND ult_usuario > ?""", (ahora - 23 * 3600 - 1800,)).fetchall()
         c.execute("UPDATE fb_estado SET avisar = 0 WHERE avisar = 1 AND ult_usuario <= ?", (ahora - 23 * 3600 - 1800,))
     for page_id, psid, idioma in filas:
-        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
+        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id) \
+                or _humano_activo(page_id, psid):
             continue
         if _saltar_si_spam(page_id, psid):
             continue
@@ -1784,6 +1906,18 @@ def _historial(page_id: str, psid: str, texto: str) -> None:
         pass
 
 
+def _historial_usuario(page_id: str, psid: str, texto: str) -> None:
+    """El mensaje del paciente que ya contestó una persona: queda en el historial y cuenta como su último mensaje."""
+    with _cfg["get_conn"]() as c:
+        c.execute("INSERT INTO messages (subscriber_id, role, content) VALUES (?, 'user', ?)", (_sid(page_id, psid), texto))
+        c.execute("""INSERT INTO fb_estado (page_id, psid, ult_usuario, recordatorios) VALUES (?,?,?,0)
+                     ON CONFLICT(page_id, psid) DO UPDATE SET ult_usuario=excluded.ult_usuario, recordatorios=0""",
+                  (page_id, psid, int(time.time())))
+        if _cfg["es_baja"](texto):
+            c.execute("UPDATE fb_estado SET pausado=1 WHERE page_id=? AND psid=?", (page_id, psid))
+    print(f"[messenger] {hashlib.sha256(psid.encode()).hexdigest()[:8]}: una persona contestó primero, no respondo", flush=True)
+
+
 def _enviar_reintentos(ahora: int) -> None:
     """A quien dijo que la llamada no entró: ~25 min después, «ya puedes intentarlo de nuevo» con el botón."""
     with _cfg["get_conn"]() as c:
@@ -1817,6 +1951,7 @@ def _enviar_recordatorios() -> None:
         return  # fuera de horario no se manda nada (cada página se revisa con el horario de su nicho)
     _avisar_apertura()  # quienes quedaron marcados con la versión anterior
     _atender_cola()
+    _retomar_tras_humano()
     ahora = int(time.time())
     _enviar_reintentos(ahora)
     with _cfg["get_conn"]() as c:
@@ -1825,7 +1960,8 @@ def _enviar_recordatorios() -> None:
                                AND reintento = 0 AND reintento_env < ?""",
                           (ahora - 23 * 3600 - 1800, N_RECORDATORIOS, ahora - 50 * 60)).fetchall()
     for page_id, psid, n, ult, idioma in filas:
-        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id):
+        if _modo(page_id) != "responder" or _otra_app_reciente(page_id, psid) or not _abierto(page_id) \
+                or _humano_activo(page_id, psid):
             continue
         if _saltar_si_spam(page_id, psid):
             continue
@@ -2065,6 +2201,9 @@ def _avisar_feriado(page_id: str, psid: str, texto: str) -> None:
 
 def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = False) -> None:
     _no_disp.discard((page_id, psid))  # volvió a escribir: ya se le puede responder
+    if _humano_activo(page_id, psid):
+        _anotar_para_humano(page_id, psid, texto)
+        return
     # Prueba interna: quien escribe exactamente «PRUEBA BOTONES» recibe todos los recordatorios con botones.
     if re.fullmatch(r"\s*prueba\s*botones\s*", texto or "", re.I):
         lp = "en" if _es_plumbing(page_id) else "es"
@@ -2105,6 +2244,9 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                 return  # llegó otro mensaje después: ese responde a todo junto
             texto = "\n".join(t for t in _pendientes.pop(clave, []) if t) or texto
             _ultimo_mid.pop(clave, None)
+        if _humano_activo(page_id, psid):  # la persona contestó durante la espera
+            _historial_usuario(page_id, psid, texto)
+            return
     if _otra_app_reciente(page_id, psid):
         print(f"[messenger] {quien}: este chat lo atiende otra app (ManyChat) — no respondo", flush=True)
         _metrica(page_id, "dejado_a_otra_app")
@@ -2166,6 +2308,14 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))
+    if _humano_activo(page_id, psid):  # la persona contestó mientras la IA pensaba: su respuesta no sale
+        with _cfg["get_conn"]() as c:
+            c.execute("DELETE FROM messages WHERE id = (SELECT MAX(id) FROM messages WHERE subscriber_id=? AND role='assistant' "
+                      "AND content=?)", (_sid(page_id, psid), res.get("response") or ""))
+        _metrica(page_id, "frenado_por_humano")
+        print(f"[messenger] {quien}: una persona contestó primero, no mando la respuesta de la IA", flush=True)
+        _accion(page_id, psid, "typing_off")
+        return
     ok = _enviar_en_partes(page_id, psid, res["response"]) if res.get("response") else None
     if ok is not None:
         _metrica(page_id, "respuestas" if ok else _fallo(page_id, psid))
