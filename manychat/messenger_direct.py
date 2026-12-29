@@ -108,6 +108,7 @@ def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=
                     c.execute("UPDATE fb_estado SET recordatorios = 3 WHERE recordatorios = 2 AND page_id = ?", (pid,))
             c.execute("INSERT INTO fb_sistema VALUES ('recordatorios_v3', '2026-12-29', ?)", (int(time.time()),))
     threading.Thread(target=_bucle_recordatorios, daemon=True).start()
+    threading.Thread(target=_bucle_humano, daemon=True).start()
     threading.Thread(target=_bucle_oficina, daemon=True).start()
     threading.Thread(target=_inventario_y_limpieza, daemon=True).start()
     threading.Thread(target=_crear_etiquetas_base, daemon=True).start()
@@ -1843,6 +1844,16 @@ def _prueba_recordatorio() -> None:
           flush=True)
 
 
+def _bucle_humano() -> None:
+    """Aparte de los recordatorios: con cientos pendientes esa vuelta dura más de una hora y el paciente esperaba."""
+    while True:
+        time.sleep(60)
+        try:
+            _retomar_tras_humano()
+        except Exception as e:
+            print(f"[messenger] error al retomar tras humano: {type(e).__name__}", flush=True)
+
+
 def _bucle_recordatorios() -> None:
     time.sleep(30)
     try:
@@ -1979,7 +1990,6 @@ def _enviar_recordatorios() -> None:
         return  # fuera de horario no se manda nada (cada página se revisa con el horario de su nicho)
     _avisar_apertura()  # quienes quedaron marcados con la versión anterior
     _atender_cola()
-    _retomar_tras_humano()
     ahora = int(time.time())
     _enviar_reintentos(ahora)
     with _cfg["get_conn"]() as c:
