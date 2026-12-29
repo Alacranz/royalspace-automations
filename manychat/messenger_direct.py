@@ -747,7 +747,9 @@ HUMANO_MIN = 30
 AUTOMATICO_SEG = 5
 AUTOMATICO_SEG_INICIO = 12  # en el primer mensaje del chat (saludo del anuncio) se da más margen
 # Envíos masivos desde la bandeja (29-dic-2026: ~34 chats en 20 s, casi todos con días sin escribir): no es alguien
-# atendiendo. Se ignoran los chats donde el paciente no escribe hace más de un día y las ráfagas a varios chats a la vez.
+# atendiendo. Luis los manda a mano, uno por uno, como recordatorio (Edwar, 29-dic-2026): no cuentan. Solo cuenta como
+# atender si el paciente escribió hace menos de ATENDIENDO_SEG, y no las ráfagas a varios chats a la vez.
+ATENDIENDO_SEG = 3 * 3600
 MASIVO_CHATS, MASIVO_SEG = 4, 15
 _ecos_recientes: list = []  # (ts, page_id, psid) de lo último que pareció escrito a mano
 
@@ -805,8 +807,8 @@ def _eco_humano(page_id: str, psid: str, msg: dict, app: str) -> None:
         print(f"[messenger] eco automático en …{page_id[-4:]} · chat {quien[:8]} · app {app or '-'} · "
               f"{'sin mensajes previos' if seg is None else f'{seg} s después'}", flush=True)
         return
-    if not _humano_activo(page_id, psid) and seg > 24 * 3600 or _es_masivo(page_id, psid, time.time()):
-        print(f"[messenger] eco masivo o a un chat viejo en …{page_id[-4:]} · chat {quien[:8]} · {seg} s después: "
+    if not _humano_activo(page_id, psid) and seg > ATENDIENDO_SEG or _es_masivo(page_id, psid, time.time()):
+        print(f"[messenger] recordatorio manual o masivo en …{page_id[-4:]} · chat {quien[:8]} · {seg} s después: "
               f"el bot sigue normal", flush=True)
         return
     texto = (msg.get("text") or "").strip() or "[imagen o archivo adjunto]"

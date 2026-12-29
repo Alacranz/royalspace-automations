@@ -274,6 +274,9 @@ eco("h3", "ok"); md._contestar(LUIS, "h3", "stop", "x6", forzar=True); pasa("h3"
 entra("h4", "y eso duele?", 1); pasa("h4", 20); eco("h4", "no"); pasa("h4", 20); assert md._humano_activo(LUIS, "h4")
 # envío masivo: a chats viejos, o a muchos a la vez, no cuenta como alguien atendiendo; Luis sigue teniendo el suyo
 entra("v1", "hola", 90000); eco("v1", "¡Feliz año!"); assert not md._humano_activo(LUIS, "v1")
+entra("v2", "hola", 20 * 3600); eco("v2", "Recuerda llamarnos"); assert not md._humano_activo(LUIS, "v2")   # recordatorio a mano
+posts.clear(); md._contestar(LUIS, "v2", "si, a que numero?", "x9", forzar=True); assert salidas()              # y si contesta, sigue la IA
+entra("v3", "hola", 2 * 3600); eco("v3", "Hola, dime"); assert md._humano_activo(LUIS, "v3")
 eco("h4", "sigo aquí"); atras("h4", 3600)
 with main.get_conn() as c: c.execute("UPDATE fb_humano SET inicio=inicio-600 WHERE psid='h4'")
 for k in range(6):
