@@ -18,7 +18,7 @@ PRECIO_PERMITIR = [
     "Puedes llamar desde las 10 a. m. hasta las 6 p. m.",
     "You can call from 10 a.m. to 6 p.m.",
     "Marca tu código postal 33101",
-    "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos.",
+    "Al llamar marca tu código postal de 5 dígitos.",
     "Tenemos clínicas en más de 20 estados",
     "Los precios dependen de cada clínica, cuando nos llames te damos el precio exacto",
     "Llámanos entre 9 y 5",
@@ -55,6 +55,20 @@ CONTACTO_PERMITIR = [
 ]
 
 fallos = []
+from filtros import quitar_presiona_1  # noqa: E402
+for antes, despues in [
+    ("¡Claro! Llama ahora. Si al llamar escuchas un mensaje en inglés, presiona 1 para continuar. Ten a mano tu código postal.",
+     "¡Claro! Llama ahora. Ten a mano tu código postal."),
+    ("Llámanos, presiona 1 para español y marca tu código postal.", "Llámanos y marca tu código postal."),
+    ("Presiona 1 para español y luego marca tu código postal.", "Marca tu código postal."),
+    ("Llama ahora. Presiona 1 para continuar y marca 33125.", "Llama ahora. Marca 33125."),
+    ("Llama y presiona 1 para español.", "Llama."),
+    ("Llámanos ahora 😊 Si al llamar escuchas un mensaje en inglés, presiona 1 para continuar.", "Llámanos ahora 😊"),
+    ("Si te preguntan por Medicaid, responde 'No' o presiona 2.", "Si te preguntan por Medicaid, responde 'No' o presiona 2."),
+    ("Llama ahora y marca 10001.", "Llama ahora y marca 10001."),
+]:
+    if quitar_presiona_1(antes) != despues:
+        fallos.append(f"presiona 1: {antes!r} -> {quitar_presiona_1(antes)!r}")
 for t in PRECIO_BLOQUEAR:
     if not tiene_precio(t):
         fallos.append(f"precio NO bloqueado: {t}")

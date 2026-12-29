@@ -67,8 +67,8 @@ def _algo_abierto() -> bool:
 
 
 def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=None, proxima_apertura=None,
-               aviso_feriado=None, es_baja=None, sin_respuesta=None, moderar=None, recordatorio_zip=None) -> None:
-    _cfg.update(moderar=moderar, recordatorio_zip=recordatorio_zip, responder=responder, chat_request=chat_request, get_conn=get_conn,
+               aviso_feriado=None, es_baja=None, sin_respuesta=None, moderar=None, recordatorio_zip=None, pedir_zip=None) -> None:
+    _cfg.update(pedir_zip=pedir_zip, moderar=moderar, recordatorio_zip=recordatorio_zip, responder=responder, chat_request=chat_request, get_conn=get_conn,
                 sin_respuesta=sin_respuesta or (lambda texto: False),
                 detectar_idioma=detectar_idioma, abierto=abierto or (lambda: True),
                 proxima_apertura=proxima_apertura or (lambda lang="es": "mañana"),
@@ -99,6 +99,14 @@ def configurar(responder, chat_request, get_conn, detectar_idioma=None, abierto=
         if not c.execute("SELECT 1 FROM fb_sistema WHERE clave='recordatorios_v2'").fetchone():
             c.execute("UPDATE fb_estado SET recordatorios = ? WHERE recordatorios >= 3", (N_RECORDATORIOS,))
             c.execute("INSERT INTO fb_sistema VALUES ('recordatorios_v2', '2026-12-09', ?)", (int(time.time()),))
+        # Una vez (2026-12-29): de 3 a 4 pasos en dental. Quien ya terminó (o los cortó) sigue sin recibir más, y a quien
+        # solo le faltaba el del día siguiente le queda solo ese.
+        if not c.execute("SELECT 1 FROM fb_sistema WHERE clave='recordatorios_v3'").fetchone():
+            c.execute("UPDATE fb_estado SET recordatorios = ? WHERE recordatorios >= 3", (N_RECORDATORIOS,))
+            for pid, in c.execute("SELECT DISTINCT page_id FROM fb_estado").fetchall():
+                if not _es_plumbing(pid):
+                    c.execute("UPDATE fb_estado SET recordatorios = 3 WHERE recordatorios = 2 AND page_id = ?", (pid,))
+            c.execute("INSERT INTO fb_sistema VALUES ('recordatorios_v3', '2026-12-29', ?)", (int(time.time()),))
     threading.Thread(target=_bucle_recordatorios, daemon=True).start()
     threading.Thread(target=_bucle_oficina, daemon=True).start()
     threading.Thread(target=_inventario_y_limpieza, daemon=True).start()
@@ -414,7 +422,7 @@ def _inventario_y_limpieza() -> None:
 
 _RESCATE = {
     "es": "¡Gracias por tu paciencia! 😊 Ya revisamos y te podemos ayudar: llámanos ahora y te conectamos con un "
-          "dentista disponible cerca de ti. Al llamar presiona 1 para español y luego marca tu código postal de 5 dígitos.",
+          "dentista disponible cerca de ti. Al llamar marca tu código postal de 5 dígitos.",
     "en": "Thanks for your patience! 😊 We checked and we can help you: call us now and we'll connect you with an "
           "available dentist near you. When you call, have your 5-digit zip code ready and type it when asked.",
 }
@@ -1269,7 +1277,7 @@ def _bucle_oficina() -> None:
 
 # Texto de la tarjeta de llamar. El sistema de llamadas pide el código postal de 5 dígitos justo después
 # del idioma; muchos no lo marcan y la llamada se pierde (≈1 de cada 5 en nov-2026), por eso se recuerda siempre.
-TARJETA_ES = ("📞 LLAMA AHORA\nAl llamar presiona 1 para español y luego marca tu código postal de 5 dígitos.")
+TARJETA_ES = ("📞 LLAMA AHORA\nAl llamar marca tu código postal de 5 dígitos.")
 TARJETA_EN = "📞 CALL NOW\nHave your 5-digit zip code ready: the call will ask you to type it."
 # Cuando la persona lo deja para después: se le deja el número sin el "LLAMA AHORA" (2026-12-15).
 TARJETA_SUAVE = {
@@ -1280,7 +1288,7 @@ TARJETA_SUAVE = {
            "📞 I'll leave you our number so you can call us when it works for you.",
            "📞 Save our number and give us a call whenever you're free."],
 }
-TARJETA_SUAVE_ZIP = {"es": "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos.",
+TARJETA_SUAVE_ZIP = {"es": "Al llamar marca tu código postal de 5 dígitos.",
                      "en": "When you call, have your 5-digit zip code ready."}
 
 _RECORDATORIOS = {
@@ -1291,23 +1299,23 @@ _RECORDATORIOS = {
     # mensaje de la persona, Meta abre otras 24 h y el ciclo de recordatorios vuelve a empezar.
     # Se cortan solos si la persona vuelve a escribir, dice que no quiere mensajes o bloquea la página.
     "es": [(30, "📞 Recuerda agendar tu cita llamando ahora. ¡Quedamos atentos a tu llamada! 😊 "
-                "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
+                "Al llamar marca tu código postal de 5 dígitos."),
            (90, "😊 Aún estás a tiempo de agendar tu cita hoy. Llámanos ahora, ¡quedamos atentos! "
-                "Presiona 1 para español y marca tu código postal de 5 dígitos."),
+                "Marca tu código postal de 5 dígitos."),
            (150, "La llamada es gratis y en un par de minutos te ponemos en contacto con un dentista de tu zona 🦷 "
-                 "Toca el botón, presiona 1 para español y marca tu código postal de 5 dígitos."),
-           (210, "Con una llamada te conectamos con un dentista cerca de ti 🦷 Cuando quieras, toca el botón: "
-                 "presiona 1 para español y marca tu código postal."),
+                 "Toca el botón y marca tu código postal de 5 dígitos."),
+           (210, "Con una llamada te conectamos con un dentista cerca de ti 🦷 Cuando quieras, toca el botón "
+                 "y marca tu código postal."),
            (270, "Cada día muchas personas nos llaman para encontrar dentista cerca de su casa 📞 "
-                 "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
+                 "Al llamar marca tu código postal de 5 dígitos."),
            (330, "Un consejo: ten a mano tu código postal antes de llamar, así la llamada es más rápida 📍 "
-                 "Presiona 1 para español y márcalo completo cuando te lo pidan."),
+                 "Márcalo completo cuando te lo pidan."),
            (390, "Si no te contestaron antes, ahora puede ser buen momento para intentarlo 😊 "
-                 "Toca el botón, presiona 1 para español y marca tu código postal."),
+                 "Toca el botón y marca tu código postal."),
            (450, "Si puedes ahora, toca el botón para llamar 😊 "
-                 "Presiona 1 para español y marca tu código postal de 5 dígitos."),
+                 "Marca tu código postal de 5 dígitos."),
            (22 * 60, "{saludo} 😊 Te recordamos que hoy puedes agendar tu cita llamándonos. ¡Quedamos atentos a "
-                     "tu llamada! 📞 Presiona 1 para español y marca tu código postal de 5 dígitos.")],
+                     "tu llamada! 📞 Marca tu código postal de 5 dígitos.")],
     "en": [(30, "📞 Remember to book your appointment by calling now. We're looking forward to your call! 😊 "
                 "Have your 5-digit zip code ready."),
            (90, "😊 There's still time to book your appointment today. Call us now, we're here for you! "
@@ -1421,9 +1429,9 @@ _CIERRE = {
                       ["✅ Sí, ya tengo cita", "📅 Aún no", "📞 Quiero llamar"]),
            "cita_si": "¡Excelente! 🎉 Que te vaya muy bien en tu cita. Si más adelante necesitas otro tratamiento, "
                       "aquí estamos.",
-           "cita_no": "¡Te ayudamos a conseguirla hoy mismo! 📞 Llámanos, presiona 1 para español y marca tu código "
+           "cita_no": "¡Te ayudamos a conseguirla hoy mismo! 📞 Llámanos y marca tu código "
                       "postal de 5 dígitos.",
-           "llamar": "¡Perfecto! 📞 Toca el botón para llamar, presiona 1 para español y marca tu código postal de "
+           "llamar": "¡Perfecto! 📞 Toca el botón para llamar y marca tu código postal de "
                      "5 dígitos.",
            "exp_q": ("¿Cómo fue tu experiencia con nosotros?", ["⭐ Excelente", "👍 Buena", "🤔 Podría mejorar"]),
            "exp_ok": "¡Muchas gracias por contarnos! 🙏 Te deseamos lo mejor con tu sonrisa 😊",
@@ -1497,8 +1505,8 @@ def _flujo_cierre(page_id: str, psid: str, texto: str) -> bool:
 # Reintento para quien dijo que la llamada no entró / se cortó / nadie contestó (etiqueta «No conecta»).
 REINTENTO_MIN = 25
 _REINTENTO = {
-    "es": "¡Ya puedes intentarlo de nuevo! 😊 Las líneas se liberan cada pocos minutos. Toca el botón, "
-          "presiona 1 para español y marca tu código postal completo de 5 dígitos.",
+    "es": "¡Ya puedes intentarlo de nuevo! 😊 Las líneas se liberan cada pocos minutos. Toca el botón "
+          "y marca tu código postal completo de 5 dígitos.",
     "en": "You can try again now! 😊 The lines free up every few minutes. Tap the button and type your full "
           "5-digit zip code when asked.",
 }
@@ -1518,19 +1526,19 @@ _CICLOS = {
     "es": [
         [(_RECORDATORIOS["es"][0][1], 30), (_RECORDATORIOS["es"][1][1], 90), (_RECORDATORIOS["es"][2][1], 22 * 60)],
         [("📅 No olvides agendar tu cita: con una sola llamada te conectamos con un dentista cerca de ti. "
-          "¡Te esperamos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 150),
+          "¡Te esperamos! Marca tu código postal de 5 dígitos.", 150),
          ("📞 Seguimos aquí para ayudarte a agendar tu cita. Llámanos cuando puedas, ¡quedamos atentos! "
-          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 390),
+          "Marca tu código postal de 5 dígitos.", 390),
          ("{saludo} 😊 Hoy es un buen día para agendar tu cita. Llámanos y te conectamos con un dentista de tu "
-          "zona. Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
-        [("🦷 Tu sonrisa no puede esperar: agenda tu cita con una llamada. ¡Quedamos atentos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 210),
-         ("😊 Te recordamos que la llamada es gratis y en pocos minutos agendas tu cita. Presiona 1 para español y marca tu código postal de 5 dígitos.", 330),
+          "zona. Marca tu código postal de 5 dígitos.", 22 * 60)],
+        [("🦷 Tu sonrisa no puede esperar: agenda tu cita con una llamada. ¡Quedamos atentos! Marca tu código postal de 5 dígitos.", 210),
+         ("😊 Te recordamos que la llamada es gratis y en pocos minutos agendas tu cita. Marca tu código postal de 5 dígitos.", 330),
          ("{saludo} 📞 Pasamos a recordarte tu cita pendiente. Llámanos hoy, ¡estamos para ayudarte! "
-          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
-        [("📞 Agenda hoy tu cita con una sola llamada. ¡Te esperamos! Presiona 1 para español y marca tu código postal de 5 dígitos.", 270),
-         ("⏰ Las líneas están abiertas ahora: es un buen momento para agendar tu cita. Presiona 1 para español y marca tu código postal de 5 dígitos.", 450),
+          "Marca tu código postal de 5 dígitos.", 22 * 60)],
+        [("📞 Agenda hoy tu cita con una sola llamada. ¡Te esperamos! Marca tu código postal de 5 dígitos.", 270),
+         ("⏰ Las líneas están abiertas ahora: es un buen momento para agendar tu cita. Marca tu código postal de 5 dígitos.", 450),
          ("{saludo} 😊 Recuerda que puedes agendar tu cita hoy mismo con una llamada. ¡Quedamos atentos! "
-          "Presiona 1 para español y marca tu código postal de 5 dígitos.", 22 * 60)],
+          "Marca tu código postal de 5 dígitos.", 22 * 60)],
     ],
     "en": [
         [(_RECORDATORIOS["en"][0][1], 30), (_RECORDATORIOS["en"][1][1], 90), (_RECORDATORIOS["en"][2][1], 22 * 60)],
@@ -1552,6 +1560,20 @@ _CICLOS = {
           "Have your 5-digit zip code ready.", 22 * 60)],
     ],
 }
+
+
+# 2026-12-29 (Edwar): además de los 3 de siempre (30 min, 1 h 30 y 22 h), uno a las 3 h que pide el código postal para
+# revisar la cobertura (cobertura.pedir_en_recordatorio). Solo dental, y solo a quien no ha dado su ZIP; a los demás no
+# se les manda nada en ese paso (siguen con 3). El texto sale de cobertura.TXT_REC.
+ZIP_MINUTOS = 180
+_RECORDATORIOS = {k: [v[0], v[1], (ZIP_MINUTOS, ""), v[2]] for k, v in _RECORDATORIOS.items()}
+_CICLOS = {k: [[c[0], c[1], ("", ZIP_MINUTOS), c[2]] for c in v] for k, v in _CICLOS.items()}
+N_RECORDATORIOS = len(_RECORDATORIOS["es"])
+
+
+def _solo_el_ultimo(page_id: str) -> int:
+    """Valor de `recordatorios` que deja pendiente solo el del día siguiente (plomería tiene 3 pasos; dental, 4)."""
+    return len(_txt(page_id, "RECORDATORIOS")["en"]) - 1
 
 
 def _servicio(page_id: str, psid: str = "") -> str:
@@ -1658,7 +1680,7 @@ def _prueba_recordatorio() -> None:
             continue
         if nombre in n:
             idioma = idioma if idioma in _txt(page_id, "RECORDATORIOS", psid) else "es"
-            minutos, texto = _txt(page_id, "RECORDATORIOS", psid)[idioma][1]
+            minutos, texto = next(r for r in _txt(page_id, "RECORDATORIOS", psid)[idioma] if r[0] == 90)
             ok = _boton_llamar(page_id, psid, idioma, texto)
             time.sleep(2)
             ok2 = _preguntar(page_id, psid, *_txt(page_id, "PREGUNTAS", psid)[idioma][minutos])
@@ -1692,7 +1714,7 @@ def _bucle_recordatorios() -> None:
 
 _AVISO_APERTURA = {
     "es": "¡Hola! 😊 Ya estamos disponibles. Llámanos y te conectamos con un dentista en tu área. "
-          "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos.",
+          "Al llamar marca tu código postal de 5 dígitos.",
     "en": "Hi! 😊 We're open now. Give us a call and we'll connect you with a dentist in your area. "
           "Have your 5-digit zip code ready.",
 }
@@ -1714,7 +1736,7 @@ def _avisar_apertura() -> None:
         idioma = idioma if idioma in aviso else "es"
         enviado = _boton_llamar(page_id, psid, idioma, aviso[idioma])
         with _cfg["get_conn"]() as c:
-            # el aviso de apertura reemplaza al recordatorio de 30 min (queda solo el de 22 h)
+            # el aviso de apertura reemplaza al primer recordatorio
             c.execute("UPDATE fb_estado SET avisar = 0, recordatorios = MAX(recordatorios, 1), tarjeta = ? "
                       "WHERE page_id = ? AND psid = ?",
                       (ahora if enviado else 0, page_id, psid))
@@ -1818,19 +1840,37 @@ def _enviar_recordatorios() -> None:
                 default=None)
         if k is None:
             continue  # todavía no toca
+        hecho = k + 1
+        pide_zip = None
+        if recs[idioma][k][0] == ZIP_MINUTOS:
+            pide_zip = _cfg["pedir_zip"](f"fb:{page_id}:{psid}", idioma) if _cfg.get("pedir_zip") else None
+            if not pide_zip:  # ya dio su ZIP (o ya se le pidió hoy): este paso se salta
+                if k > n:
+                    k -= 1    # el anterior quedó sin salir: va ese
+                else:
+                    with _cfg["get_conn"]() as c:
+                        c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ?",
+                                  (hecho, page_id, psid))
+                    continue
         minutos = recs[idioma][k][0]
         v = _variante(page_id, psid, ult)
         texto, clave = ciclos[idioma][v % len(ciclos[idioma])][k]
         texto = texto.replace("{saludo}", _saludo(idioma))
         web = _landing(page_id, idioma) if minutos in LANDING_EN_MINUTOS else ""
+        if pide_zip:
+            texto = pide_zip
         enviado = _boton_llamar(page_id, psid, idioma, texto, web)
+        if enviado and pide_zip:
+            _metrica(page_id, "recordatorio_pide_zip")
         if enviado and web:
             _metrica(page_id, "landing_enviada")
         _metrica(page_id, "recordatorios" if enviado else _fallo(page_id, psid))
         if enviado:
-            _metrica(page_id, f"recordatorio_{k + 1}")
+            if not pide_zip:  # el del ZIP tiene su propia cuenta; 3 sigue siendo el de 22 h
+                _metrica(page_id, f"recordatorio_{ {30: 1, 90: 2}.get(minutos, 3) }")
             _metrica(page_id, f"ciclo_{v + 1}")
-            pregunta = _pregunta_del_dia(idioma, clave, page_id, psid)
+            # Si se le pidió el ZIP no va otra pregunta detrás: una sola cosa por contestar.
+            pregunta = None if pide_zip else _pregunta_del_dia(idioma, clave, page_id, psid)
             if pregunta:
                 time.sleep(2)
                 if _preguntar(page_id, psid, *pregunta):
@@ -1839,7 +1879,7 @@ def _enviar_recordatorios() -> None:
             _historial(page_id, psid, texto)
         with _cfg["get_conn"]() as c:
             c.execute("UPDATE fb_estado SET recordatorios = ? WHERE page_id = ? AND psid = ?",
-                      (k + 1, page_id, psid))
+                      (hecho, page_id, psid))
         print(f"[messenger] recordatorio {k + 1} a {hashlib.sha256(psid.encode()).hexdigest()[:8]} "
               f"({idioma}) enviado={enviado}", flush=True)
         time.sleep(8)  # espaciar envíos: nada de ráfagas
@@ -2119,10 +2159,10 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                       (N_RECORDATORIOS, page_id, psid))
         elif res.get("solo_manana"):
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
-                      (N_RECORDATORIOS - 1, page_id, psid))
+                      (_solo_el_ultimo(page_id), page_id, psid))
         if res.get("zip_sugerido"):  # recordatorio con el ZIP sugerido; los generales dirían "tu código postal" (queda solo el del día siguiente)
             c.execute("UPDATE fb_estado SET reintento=?, recordatorios=? WHERE page_id=? AND psid=?",
-                      (int(time.time()) + REINTENTO_MIN * 60, N_RECORDATORIOS - (1 if res.get("primera_vez") else 0), page_id, psid))
+                      (int(time.time()) + REINTENTO_MIN * 60, _solo_el_ultimo(page_id) if res.get("primera_vez") else N_RECORDATORIOS, page_id, psid))
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))

@@ -31,7 +31,8 @@ except ImportError:  # uvicorn corriendo desde manychat/
 
 router = APIRouter()
 
-CLAVES = ("respuestas", "tarjetas", "recordatorios", "recordatorio_1", "recordatorio_2", "recordatorio_3",
+CLAVES = ("respuestas", "tarjetas", "recordatorios", "recordatorio_1", "recordatorio_2", "recordatorio_3", "recordatorio_pide_zip",
+          "cobertura_recordatorio_disponible", "cobertura_recordatorio_sugerido", "cobertura_recordatorio_sin_dato",
           "avisos_apertura", "errores_envio", "no_disponible", "error_ia", "error_boton", "etiqueta_fallo",
           "etiqueta_reintento_ok", "handoff_zip", "comentarios", "errores_comentario", "en_espera_fuera_horario",
           "fuera_horario_a_mano", "dejado_a_otra_app",
@@ -161,7 +162,8 @@ salientes de ningún tipo. Está prohibido llamar a pacientes o clientes: siempr
 Toda solución o idea debe buscar que la persona marque ella misma (mensajes más claros, botón y número visibles,
 recordar el código postal, manejar objeciones, invitarla a volver a intentar si no le contestaron).
 
-Flujo real de la llamada: (1) idioma: presionar 1 para español; (2) marcar el código postal de 5 dígitos
+Flujo real de la llamada: (1) la llamada pide el idioma (el bot NO lo menciona, por decisión del negocio: no lo marques
+como problema ni sugieras "presiona 1"); (2) marcar el código postal de 5 dígitos
 — si no lo marcan, la llamada se pierde; (3) algunas clínicas preguntan por Medicaid: deben responder "No" o 2.
 
 Lee la muestra de conversaciones (los teléfonos y correos están tapados) y devuelve SOLO un JSON con esta forma:

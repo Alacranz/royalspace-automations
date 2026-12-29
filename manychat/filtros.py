@@ -61,7 +61,7 @@ def tiene_contacto_saliente(texto: str) -> bool:
 # preguntó "¿me pueden llamar?").
 REEMPLAZO_CONTACTO = {
     "es": ("Nosotros no hacemos llamadas, pero puedes llamarnos tú directamente con el botón 📞 "
-           "Al llamar presiona 1 para español y marca tu código postal de 5 dígitos."),
+           "Al llamar marca tu código postal de 5 dígitos."),
     "en": ("We don't make outgoing calls, but you can call us directly with the button 📞 "
            "When you call, enter your 5-digit zip code when asked."),
 }
@@ -71,3 +71,22 @@ REEMPLAZO_PRECIO = {
     "en": ("Prices and payment plans depend on each clinic and on your case. When you call us we'll give "
            "you the exact price and the payment options available 😊"),
 }
+
+
+# ── «Presiona 1» (2026-12-29, Edwar: no hace falta mencionarlo) ──────────────
+# La IA puede copiarlo de mensajes viejos del historial. No toca la pregunta de Medicaid («responde No o presiona 2»).
+_UNO_FRASE_RE = re.compile(r"[ \t]*\bsi\b[^.!?\n]*\bingl[eé]s\b[^.!?\n]*\b(presiona|presione|oprime|marca|pulsa)\s+(el\s+)?1\b[^.!?\n]*[.!?]*[ \t]*", re.I)
+_UNO_Y_RE = re.compile(r"(,\s*)?\b(presiona|presione|oprime|pulsa)\s+(el\s+)?1(\s+para\s+(español|continuar))?"
+                       r"(,\s*(y\s+)?(luego\s+)?|\s+y\s+(luego\s+)?)(?=\w)", re.I)
+_UNO_SOLO_RE = re.compile(r"(,?\s*\by\s+|,\s*)?\b(presiona|presione|oprime|pulsa)\s+(el\s+)?1\s+para\s+(español|continuar)\b", re.I)
+
+
+def quitar_presiona_1(texto: str) -> str:
+    def unir(m):
+        antes = m.string[:m.start()].rstrip()
+        return " y " if m.group(1) else " " if antes and m.string[m.start() - 1].isspace() is False else ""
+    t = _UNO_FRASE_RE.sub(" ", texto or "")
+    t = _UNO_SOLO_RE.sub("", _UNO_Y_RE.sub(unir, t))
+    t = re.sub(r"[ \t]+([.,!?])", r"\1", re.sub(r"[ \t]{2,}", " ", t)).strip()
+    t = re.sub(r"(^|[.!?:\n]\s*)([a-záéíóúñ])", lambda m: m.group(1) + m.group(2).upper(), t) if t != (texto or "").strip() else t
+    return t or (texto or "")

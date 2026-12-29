@@ -149,4 +149,71 @@ r = zipmsg("estoy en 10001", "¡Perfecto! Tenemos dentistas en tu zona. Llama.",
 main._client.messages.create = _ia; assert di(u, "no me contestan")[0] == "humano"          # sin cobertura y no le contestan: humano
 env.clear(); ia(MALA); md._contestar(PAG, "z1", "31030 Ft Valley Ga", "z1", forzar=True)
 assert fila("z1")[2] == md.N_RECORDATORIOS - 1 and any(k == "boton" and "31088" in t for k, t in env), env
+
+# ── Recordatorio de las 3 h que pide el ZIP (2026-12-29) ──
+print("\n════ Recordatorio que pide el ZIP")
+main._client.messages.create = _ia
+md.time.sleep = lambda *a: None
+md._otra_app_reciente = lambda *a: False
+md._algo_abierto = lambda: True
+md._preguntar = lambda p, u, t, o: env.append(("pregunta", t)) or True
+main.resolve_zip = lambda z: {"75231": "Dallas, TX", "77001": "Houston, TX"}.get(z, "")
+assert [r[0] for r in md._RECORDATORIOS["es"]] == [r[0] for r in md._RECORDATORIOS["en"]] == [30, 90, 180, 1320] and md.N_RECORDATORIOS == 4
+def chat(u, minutos, n, idioma="es", pag=PAG):
+    with main.get_conn() as c:
+        c.execute("DELETE FROM fb_estado")
+        c.execute("INSERT INTO fb_estado (page_id, psid, ult_usuario, recordatorios, idioma) VALUES (?,?,?,?,?)",
+                  (pag, u, int(time.time()) - minutos * 60 - 5, n, idioma))
+    env.clear(); md._enviar_recordatorios(); return list(env)
+e = chat("r1", 31, 0); assert [k for k, _ in e] == ["boton", "pregunta"] and "Recuerda agendar" in e[0][1], e
+assert chat("r1", 60, 1) == [] and chat("r1", 170, 2) == []
+e = chat("r1", 91, 1); assert [k for k, _ in e] == ["boton", "pregunta"] and "ubicarte" not in e[0][1], e   # el texto rota por ciclo
+def pide(u, idioma="es"):
+    e = chat(u, 181, 2, idioma); assert e == [("boton", cobertura.TXT_REC["pedir"][idioma])], e
+def contesta(u, t):
+    env.clear(); md._contestar(PAG, u, t, u + t, forzar=True)
+    print(f"   Persona: {t}"); [print(f"   Bot:     {x[1]!r}") for x in env if x[0] != "etiqueta"]
+    assert ("etiqueta", "No conecta") not in env and ("etiqueta", "Sugerir zip") not in env
+    return [x[1] for x in env if x[0] != "etiqueta"]
+PORTAL.update({"33125": NO("33125", ("33010", "Hialeah", "FL", 6))})
+pide("r1"); r = contesta("r1", "75231"); assert r[0] == "Estamos disponibles en Dallas, TX 😊 Llama ahora y marca 75231." and "75231" in r[1]
+assert fila("r1")[2] == 0
+assert chat("r1", 181, 2) == [] and fila("r1")[2] == 3                       # ya lo dio: no se le manda nada extra
+e = chat("r1", 22 * 60 + 1, 3); assert len(e) == 2 and fila("r1")[2] == 4      # y el de 22 h sale igual
+e = chat("r1", 181, 1); assert len(e) == 2 and e[0][1] and "ubicarte" not in e[0][1] and fila("r1")[2] == 3
+pide("r2"); r = contesta("r2", "33125"); assert "Hialeah, FL, a unas 6 millas" in r[0] and "33010" in r[0] and "33010" in r[1] and "33125" not in r[0]
+assert fila("r2")[2] == 3 and fila("r2")[1] > time.time()
+pide("r3"); r = contesta("r3", "59474"); assert r[0] == "¡Gracias! 😊 Llama ahora y marca 59474. Allí te ayudaremos."
+pide("r4", "en"); r = contesta("r4", "33125"); print()
+pide("r5"); r = contesta("r5", "Houston, TX"); assert "77002" in r[0]
+pide("r6"); assert chat("r6", 181, 2) == []    # no se pide dos veces el mismo día
+pide("r7"); assert di(f"fb:{PAG}:r7", "¿aceptan pagos?")[0] == "IA"
+pide("r8"); assert di(f"fb:{PAG}:r8", "llame y nadie contesta")[0] == "pedir"
+pide("r9"); assert di(f"fb:{PAG}:r9", "ya tengo cita")[0] == "IA"
+os.environ["COBERTURA_BOT"] = ""; assert chat("r10", 181, 2) == []; os.environ["COBERTURA_BOT"] = "on"
+if md._es_plumbing("179423218588823"):
+    assert "plumb" in chat("p1", 31, 0, "en", "179423218588823")[0][1]
+
+# Plomería sigue con 3 pasos y «mañana» le deja el de 22 h
+md._es_plumbing_real, md._es_plumbing = md._es_plumbing, lambda p: p == "PL"
+assert md._solo_el_ultimo("PL") == 2 and md._solo_el_ultimo(PAG) == 3
+assert chat("p1", 181, 2, "en", "PL") == [] and len(chat("p1", 22 * 60 + 1, 2, "en", "PL")) == 2 and chat("p1", 22 * 60 + 1, 3, "en", "PL") == []
+# Paso de 3 a 4 al desplegar: nadie que ya terminó recibe otro
+with main.get_conn() as c:
+    c.execute("DELETE FROM fb_estado"); c.execute("DELETE FROM fb_sistema WHERE clave='recordatorios_v3'")
+    for p, u, k in ((PAG, "a", 0), (PAG, "b", 1), (PAG, "c", 2), (PAG, "d", 3), ("PL", "e", 2), ("PL", "f", 3)):
+        c.execute("INSERT INTO fb_estado (page_id, psid, recordatorios) VALUES (?,?,?)", (p, u, k))
+hilo, md.threading.Thread = md.threading.Thread, lambda **k: type("H", (), {"start": lambda s: None})()
+for _ in range(2): md.configurar(**{k: v for k, v in md._cfg.items() if k in md.configurar.__code__.co_varnames[:md.configurar.__code__.co_argcount]})
+md.threading.Thread = hilo
+with main.get_conn() as c:
+    assert [r[0] for r in c.execute("SELECT recordatorios FROM fb_estado ORDER BY psid")] == [0, 1, 3, 4, 2, 4]
+md._es_plumbing = md._es_plumbing_real
+
+# «Presiona 1» no queda en ningún texto fijo
+import json as _j, pathlib as _p, re as _re
+from manychat import filtros as _f
+todo = _j.dumps([md._RECORDATORIOS, md._CICLOS, md._CIERRE, md._REINTENTO, md._RESCATE, md._AVISO_APERTURA, md.TARJETA_ES,
+                 md.TARJETA_SUAVE_ZIP, cobertura.TXT, cobertura.TXT_REC, _f.REEMPLAZO_CONTACTO], ensure_ascii=False)
+assert not _re.search(r"presiona 1|press 1", todo, _re.I)
 print("\nTODO OK")

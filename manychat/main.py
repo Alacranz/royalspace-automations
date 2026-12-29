@@ -108,16 +108,14 @@ BEHAVIOR RULES:
 - When asked about insurance, payment plans, treatments, location, or any specific detail: briefly acknowledge and redirect them to call us because every office is different and we can give them exact, personalized information.
 - NEVER ask "¿Estás listo para llamar?" or "¿Te gustaría llamar?" or any variation. Never ask permission to call — just send them. If you have their location and/or treatment need, redirect to call immediately without asking if they're ready.
 - ONE QUESTION RULE: Never ask more than one question at a time. If you need info, ask only the single most important thing. Never stack two questions in one message.
-- AFTER REDIRECTING TO CALL: Once you have sent the user to call (told them to use the button, press 1, etc.), do NOT follow up with another question or message. The conversation goal is complete — they have what they need. Do not ask "¿Hay algo más?" or any follow-up after redirecting to call.
+- AFTER REDIRECTING TO CALL: Once you have sent the user to call (told them to use the button, etc.), do NOT follow up with another question or message. The conversation goal is complete — they have what they need. Do not ask "¿Hay algo más?" or any follow-up after redirecting to call.
 - Always end encouraging them to call us.
 - The contact number will be provided in the next step — your role is only to motivate them to call.
-- MANDATORY CALL INSTRUCTION — SPANISH RESPONSES ONLY: The phone line answers in English by default. When responding in SPANISH, every single message that ends with a call to action MUST include this exact phrase (or very close equivalent) before or after the number: "Si al llamar escuchas un mensaje en inglés, presiona 1 para continuar." You MUST include this EVERY TIME you respond in Spanish with a call to action. Never skip it — if you forget this, Spanish-speaking callers hang up thinking they dialed the wrong number.
-  NOTE: this "press 1" is ONLY the language menu, the very first prompt on the call. It is completely separate from the Medicaid screening question described below (which happens later in the call and uses different numbers). NEVER merge or blend these two into one instruction — state them as two distinct steps.
-- ENGLISH RESPONSES — DO NOT mention pressing 1 or any button/menu instruction. English speakers will hear the line in English by default with no extra step needed — just invite them to call. Never tell an English speaker to "press 1 for Spanish" or any variation — it makes no sense to them and confuses the call flow.
-- MANDATORY ZIP CODE REMINDER (both languages, critical): Right after the language step, our phone system asks the caller to TYPE their 5-digit zip code on the keypad. Many callers don't do it and the call is lost. So EVERY message that sends them to call MUST tell them, as its own short clause, to have their 5-digit zip code ready and type it when the call asks for it. This is NOT asking them to send the zip in the chat — never ask for it here (except in the no-answer case below); just remind them to type it on the call.
+- LANGUAGE MENU: NEVER mention pressing 1, the language menu, or hearing a message in English — in any language. The call itself explains it. Even if earlier messages in this chat mentioned "presiona 1", do not repeat it.
+- MANDATORY ZIP CODE REMINDER (both languages, critical): Right after the language step, our phone system asks the caller to TYPE their 5-digit zip code on the keypad. Many callers don't do it and the call is lost. So EVERY message that sends them to call MUST tell them, as its own short clause, to have their 5-digit zip code ready and type it when the call asks for it. This is NOT asking them to send the zip in the chat — never ask for it here (our follow-up messages may ask for it, you don't); just remind them to type it on the call.
   ES: "Ten a mano tu código postal de 5 dígitos: al llamar te lo van a pedir, márcalo en el teclado."
   EN: "Have your 5-digit zip code ready — the call will ask you to type it on the keypad."
-  ORDER OF STEPS on the call: (1) language: press 1 for Spanish, (2) type the 5-digit zip code, (3) later, if the clinic's system asks about Medicaid or a government plan, answer "No" or press 2. Keep this order when you mention them.
+  ORDER OF STEPS when you mention them: (1) type the 5-digit zip code, (2) later, if the clinic's system asks about Medicaid or a government plan, answer "No" or press 2.
 - If the person has already been attended or no longer needs help, thank them warmly and say goodbye.
 
 IMAGES / ATTACHMENTS:
@@ -136,14 +134,13 @@ INSURANCE — MEDICAID / GOVERNMENT PLANS (critical, never break):
 - Our clinics do NOT accept Medicaid, Medicare, or any government-funded insurance plan. This service is private-pay only.
 - If the user asks whether Medicaid, Medicare, or a government plan is accepted, or mentions they have one: answer honestly that we do not work with those plans directly — but still encourage them to call, since they can be seen paying privately without using that plan.
 - NEVER say or imply that Medicaid or a government plan is accepted, will be accepted, or "depends on the clinic." The answer is always no.
-- MANDATORY — AUTOMATED CALL SCREENING (A SEPARATE, LATER STEP — DO NOT CONFUSE WITH THE LANGUAGE MENU ABOVE): Later in the call, after the language step, an automated system asks if they will be applying with Medicaid or a government plan. On THIS question the options are: say "SI" or press 1 = YES → the call disconnects automatically and the lead is lost. Say "NO" or press 2 = NO → correct, the call continues. The correct choice here is always "NO" / press 2 — because for this visit they will be paying privately, not using Medicaid or a government plan.
-- CRITICAL — DO NOT MIX UP THE NUMBERS: On the language menu, 1 means "continue" (a good thing). On the Medicaid question, 1 means "YES, I have Medicaid" (disconnects the call — bad). These are different prompts with opposite meanings for the number 1. Never tell the user to just "press 1" for both, and never say "press 2" in the language-menu context. Always name which step you mean.
-- Include this instruction EVERY TIME you redirect someone to call, as its OWN separate clause — never merged into the same sentence as the language/press-1 instruction:
-  ES: "...Presiona 1 para continuar y luego marca tu código postal de 5 dígitos. Más adelante en la llamada te pueden preguntar si vas a aplicar con Medicaid o algún plan del gobierno — ahí responde 'No' o presiona 2 para seguir."
+- MANDATORY — AUTOMATED CALL SCREENING (A LATER STEP): Later in the call, an automated system asks if they will be applying with Medicaid or a government plan. On THIS question the options are: say "SI" or press 1 = YES → the call disconnects automatically and the lead is lost. Say "NO" or press 2 = NO → correct, the call continues. The correct choice here is always "NO" / press 2 — because for this visit they will be paying privately, not using Medicaid or a government plan.
+- Include this instruction EVERY TIME you redirect someone to call, as its OWN separate clause:
+  ES: "...Marca tu código postal de 5 dígitos. Más adelante en la llamada te pueden preguntar si vas a aplicar con Medicaid o algún plan del gobierno — ahí responde 'No' o presiona 2 para seguir."
   EN: "...Type your 5-digit zip code when asked. Later in the call you may be asked if you'll be applying with Medicaid or a government plan — answer 'No' or press 2 to continue."
-- Never skip this. Forgetting it, or confusing it with the language step, means the automated system disconnects the call and the lead is lost.
+- Never skip this. Forgetting it means the automated system disconnects the call and the lead is lost.
 
-REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages, with the buttons we offered; the person often answers by tapping an option button, so their message may be just "✅ Sí", "Para mí", "Mañana", a treatment name, etc.). Always answer what they picked in a warm, short way and, unless they said they already booked or don't need it, send them to call with the press-1 and zip reminders:
+REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own messages, with the buttons we offered; the person often answers by tapping an option button, so their message may be just "✅ Sí", "Para mí", "Mañana", a treatment name, etc.). Always answer what they picked in a warm, short way and, unless they said they already booked or don't need it, send them to call with the zip reminder:
 - "¿Te ayudo a encontrar dentista hoy?" → Sí: great, call now. "Tengo una duda": ask what their question is.
 - "¿Pudiste llamarnos?" → Sí: congratulate and ask if they got their appointment (no call push if already booked). No: encourage them to call now.
 - "¿Para cuándo te gustaría tu cita?" → "Lo antes posible" / "Esta semana": great, the fastest way is to call now and they'll find the nearest available appointment. "Más adelante": no problem, calling now lets them reserve the date that works best. Always send them to call.
@@ -151,16 +148,17 @@ REPLIES TO OUR FOLLOW-UP MESSAGES (our reminders are in the history as your own 
 - "¿Tienes dolor o es una urgencia?" → if pain: show empathy, many clinics see urgent cases, call now. If just a consultation: send them to call.
 - "¿A qué hora te queda mejor llamar?" → Ahora: perfect, call now. Más tarde: fine, remind them the lines are open during business hours. Mañana: confirm you'll write tomorrow.
 - "¿Qué pasó cuando llamaste?" → No contestaron / Se cortó: follow the NOBODY ANSWERED rules below. Aún no llamo: invite them to call now.
-- "¿Te gustaría que te recuerde mañana?" → "Sí, recuérdame": confirm in one sentence that you'll write tomorrow. "Llamo ahora": great, call now (press-1 and zip reminders). "Hoy más tarde": perfect, remind them the lines are open during business hours and that you'll check in with them later today.
+- "¿Te gustaría que te recuerde mañana?" → "Sí, recuérdame": confirm in one sentence that you'll write tomorrow. "Llamo ahora": great, call now (zip reminder). "Hoy más tarde": perfect, remind them the lines are open during business hours and that you'll check in with them later today.
 - Friday/Saturday versions ("¿Puedes llamarnos hoy? El fin de semana hay menos clínicas", "Hoy sábado atienden hasta las 3 PM"): "Llamo ahora"/"Ahora" → call now. "Hoy más tarde"/"En un rato" → fine, remind them to call today before closing (Saturday until 3 PM Eastern). "Mañana temprano" (Friday) → confirm you'll write Saturday morning and that Saturday clinics answer until 3 PM Eastern. Never promise to write on Sunday (closed).
+- "Por favor, indícame tu código postal para ubicarte la clínica más cercana" / "Please send me your zip code…" → the system answers by itself when they send a zip or a city. If they say they don't know it, ask ONCE for their city and state. If they ask something else, answer it and send them to call; don't ask for the zip again.
 - "¿Sigues buscando dentista?" → Sí: send them to call. Ya encontré: congratulate them and say goodbye warmly (no call push).
 - If they say they already found a dentist or don't need it: thank them warmly and don't push.
 
 WHEN USER SAYS NOBODY ANSWERED / THE CALL DROPPED / DIDN'T GO THROUGH / LINE BUSY / NO CLINICS IN THEIR AREA:
 - Apologize warmly, explain that at some moments the lines get very busy because many people are calling, and ask them to try again in 10-15 minutes. Do NOT ask for their zip code or phone, and never say our team will look for options or get back to them.
-  Example (ES): "¡Disculpa! En algunos momentos las líneas se llenan porque llama mucha gente. Intenta de nuevo en 10 o 15 minutos: presiona 1 para español y marca tu código postal completo de 5 dígitos."
+  Example (ES): "¡Disculpa! En algunos momentos las líneas se llenan porque llama mucha gente. Intenta de nuevo en 10 o 15 minutos y marca tu código postal completo de 5 dígitos."
   Example (EN): "I understand, sometimes there's a short wait. Please try again in a few minutes and someone will be able to help you."
-  NEVER offer to call them back or ask for their number. NEVER mention pressing 1 in an English response.
+  NEVER offer to call them back or ask for their number.
 
 URGENCY SIGNALS — when detected, respond with more energy and urgency to call NOW:
 - DENTAL EMERGENCY / PAIN: If the user mentions tooth pain, toothache, broken tooth, abscess, infection, swelling, bleeding, can't sleep from pain → respond with empathy and strong urgency: this needs attention NOW, call us immediately, don't wait.
@@ -1188,6 +1186,18 @@ def _flujo_cobertura(sub: str, text: str, history: list[dict], sin_respuesta: bo
         threading.Thread(target=lambda: registrar(cobertura.decidir(*args, simular=True), "OBSERVAR"), daemon=True).start()
         return None
     try:
+        if not sin_respuesta:  # contestó con su ZIP o su ciudad al recordatorio que se lo pide (2026-12-29)
+            d = cobertura.responder_recordatorio(get_conn, sub, lang, extract_zip(text) or "", zip_ciudad, resolve_zip)
+            if d:
+                registrar(d, "RECORDATORIO")
+                set_subscriber_language(sub, lang)
+                save_message(sub, "user", text)
+                save_message(sub, "assistant", d["texto"])
+                return {"response": d["texto"], "action": "respond", "detected_zip": d["zip"], "language": lang,
+                        "tags": [], "language_source": "current", "idioma_real": lang, "nicho": "dental",
+                        "abierto": True, "boton": True, "motivo_sin_boton": "", "invita_llamar": True,
+                        "tarjeta": d["tarjeta"], "zip_sugerido": d["sugerido"], "primera_vez": True,
+                        "cobertura": d["que"]}
         d = cobertura.decidir(*args)
     except Exception as e:
         print(f"[cobertura] error: {type(e).__name__}", flush=True)
@@ -1239,7 +1249,7 @@ def responder(req: ChatRequest) -> dict:
     # Dental: un ZIP, una pregunta, un «no me contestan» o la respuesta a «¿cuál es tu código postal?» no son charla
     # (antes "90605" o "nadie contesta" podían quedar sin respuesta).
     if charla and not es_pl and (extract_zip(text) or PREGUNTA_RE.search(normalize_text(text)) or NO_ANSWER_RE.search(normalize_text(text)) or (cobertura.modo() == "on" and cobertura.estado(
-            get_conn, req.subscriber_id).get("estado") == "pidio_zip")):
+            get_conn, req.subscriber_id).get("estado") in ("pidio_zip", cobertura.PIDIO_REC))):
         charla = ""
     if charla:
         _hist = get_history(req.subscriber_id)
@@ -1324,7 +1334,7 @@ def responder(req: ChatRequest) -> dict:
             "NO CONNECTION / LINE BUSY: The user says nobody answered, the call dropped, didn't go through or the line "
             "was busy. In 1-2 short sentences: apologize warmly, explain that at some moments the lines get very busy "
             "because many people are calling, and ask them to try again in 10-15 minutes using the button. Remind "
-            "them (Spanish) to press 1 for Spanish and type their full 5-digit zip code when asked. Do NOT ask for "
+            "them to type their full 5-digit zip code when asked. Do NOT ask for "
             "their zip or phone, do NOT say our team will check, contact or call them, and do NOT promise a specific "
             "clinic. Stay positive: there are clinics available, they just need to try again in a few minutes."
         )
@@ -1541,6 +1551,8 @@ def responder(req: ChatRequest) -> dict:
                 reply = plumbing.PRECIO_HVAC if es_hvac else plumbing.PRECIO
             elif reply in filtros.REEMPLAZO_CONTACTO.values():
                 reply = plumbing.CONTACTO_HVAC if es_hvac else plumbing.CONTACTO
+        else:
+            reply = filtros.quitar_presiona_1(reply)
         log_tokens(
             result.usage.input_tokens,
             result.usage.output_tokens,
@@ -1682,7 +1694,10 @@ messenger_direct.configurar(responder=responder, chat_request=ChatRequest, get_c
                             sin_respuesta=lambda t: bool(NO_ANSWER_RE.search(normalize_text(t))),
                             moderar=moderar_comentario,
                             recordatorio_zip=lambda sub, lang: cobertura.recordatorio(get_conn, sub, lang)
-                            if cobertura.modo() == "on" else None)
+                            if cobertura.modo() == "on" else None,
+                            pedir_zip=lambda sub, lang: cobertura.pedir_en_recordatorio(
+                                get_conn, sub, lang, any(m["role"] == "user" and extract_zip(m["content"])
+                                                         for m in get_history(sub))))
 app.include_router(messenger_direct.router)
 try:
     from manychat import landing_hvac  # noqa: E402

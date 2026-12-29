@@ -75,18 +75,18 @@ TXT = {
                     "atendiendo ahora cerca de ti.",
               "en": "So sorry about that! 🙏 What's your 5-digit zip code? I'll check which clinics are taking calls "
                     "near you right now."},
-    "reintentar": {"es": "Ya revisé y ahora mismo sí hay clínicas atendiendo cerca de ti 😊 Llama de nuevo, presiona 1 "
-                         "para español y marca el código postal {zip}.",
+    "reintentar": {"es": "Ya revisé y ahora mismo sí hay clínicas atendiendo cerca de ti 😊 Llama de nuevo "
+                         "y marca el código postal {zip}.",
                    "en": "I just checked and there are clinics taking calls near you right now 😊 Please call again and "
                          "type zip code {zip} when asked."},
     "sugerir": {"es": "Ahora mismo no hay clínicas atendiendo en tu zona, pero sí en {lugar}, a {mi} de ti 😊 Llama "
-                      "ahora, presiona 1 para español y marca el código postal {zip}.",
+                      "ahora y marca el código postal {zip}.",
                 "en": "No clinics are taking calls in your area right now, but there are in {lugar}, {mi} from you 😊 "
                       "Call now and type zip code {zip} when asked."},
     "disculpa": {"es": "¡Disculpa la molestia! 🙏 ", "en": "So sorry about that! 🙏 "},
-    "tarjeta": {"es": "📞 LLAMA AHORA\nPresiona 1 para español y marca el código postal {zip}.",
+    "tarjeta": {"es": "📞 LLAMA AHORA\nMarca el código postal {zip}.",
                 "en": "📞 CALL NOW\nType zip code {zip} when asked."},
-    "recordar": {"es": "¿Pudiste comunicarte? 😊 Siguen atendiendo en {lugar}. Toca el botón, presiona 1 para español y "
+    "recordar": {"es": "¿Pudiste comunicarte? 😊 Siguen atendiendo en {lugar}. Toca el botón y "
                        "marca el código postal {zip}.",
                  "en": "Were you able to get through? 😊 They're still taking calls in {lugar}. Tap the button and type "
                        "zip code {zip} when asked."},
@@ -216,10 +216,8 @@ def nota(get_conn, sub: str, recien: bool = False) -> str:
 _PROMETE = re.compile(
     r"(clinic|dentist|consultorio|opcion|option)[^.!?]{0,60}(cerca|cercan|near|clos(e|est) to|local|en (tu|su) (zona|area|ciudad|codigo)"
     r"|in your (area|zip|city|town))|(tenemos|hay|contamos con|we have|we.ve got|there are)[^.!?]{0,40}(clinic|dentist|consultorio|opcion|option)")
-_NEUTRA = {"es": "¡Gracias! 😊 Llama ahora, presiona 1 para español y marca tu código postal {zip}. En la llamada te dicen qué "
-                 "opciones hay para ti.",
-           "en": "Thank you! 😊 Call now and type your zip code {zip} when asked. On the call they'll tell you what options "
-                 "there are for you."}
+_NEUTRA = {"es": "¡Gracias! 😊 Llama ahora y marca {zip}. Allí te ayudaremos.",
+           "en": "Thank you! 😊 Call now and type {zip} when asked. We'll help you there."}
 
 
 def asegurar(get_conn, sub: str, reply: str, idioma: str, recien: bool, normalizar) -> str:
@@ -237,6 +235,45 @@ def asegurar(get_conn, sub: str, reply: str, idioma: str, recien: bool, normaliz
             resto = " ".join(limpias).strip()
             return _NEUTRA[idioma].format(zip=p["zip"]) if recien or len(resto) < 25 else resto
     return reply
+
+
+# ── Recordatorio que pide el ZIP (2026-12-29, textos de Edwar) ────────────────────────────────────────────────────
+PIDIO_REC = "pidio_recordatorio"
+TXT_REC = {
+    "pedir": {"es": "📍 Por favor, indícame tu código postal para ubicarte la clínica más cercana a tu área.",
+              "en": "📍 Please send me your zip code so I can find the closest clinic to you."},
+    "disponible": {"es": "Estamos disponibles en {lugar} 😊 Llama ahora y marca {zip}.",
+                   "en": "We're available in {lugar} 😊 Call now and type {zip} when asked."},
+    "sugerido": {"es": "En tu zona no hay ahora, pero sí en {lugar}, a {mi} 😊 Llama ahora mismo y marca el código "
+                       "postal {zip}.",
+                 "en": "There's nothing open in your area right now, but there is in {lugar}, {mi} away 😊 Call right "
+                       "now and type zip code {zip} when asked."},
+    "sin_dato": _NEUTRA,
+}
+
+
+def pedir_en_recordatorio(get_conn, sub: str, idioma: str, ya_dio_zip: bool) -> str | None:
+    """Texto que pide el ZIP, o None si no toca: ya lo dio, ya se le pidió en las últimas 24 h o el portal está apagado."""
+    if modo() != "on" or ya_dio_zip or estado(get_conn, sub):
+        return None
+    _guardar(get_conn, sub, PIDIO_REC)
+    return TXT_REC["pedir"]["en" if idioma == "en" else "es"]
+
+
+def responder_recordatorio(get_conn, sub: str, idioma: str, zip_texto: str, zip_ciudad, lugar_de) -> dict | None:
+    """Contestó con su ZIP (o su ciudad) al recordatorio. None = escribió otra cosa: contesta la IA normal."""
+    if estado(get_conn, sub).get("estado") != PIDIO_REC:
+        return None
+    zip_ = zip_texto or zip_ciudad()
+    if not zip_:
+        return None
+    est = verificar_zip(get_conn, sub, zip_)
+    p = estado(get_conn, sub)
+    marcar = p["sug_zip"] if est == "sugerido" else zip_
+    lugar = p["sug_lugar"] if est == "sugerido" else lugar_de(zip_) or ("tu zona" if idioma == "es" else "your area")
+    return {"que": f"recordatorio_{est}", "zip": zip_, "sugerido": p["sug_zip"] if est == "sugerido" else "",
+            "texto": TXT_REC[est][idioma].format(lugar=lugar, mi=_millas(_mi(get_conn, sub), idioma), zip=marcar),
+            "tarjeta": TXT["tarjeta"][idioma].format(zip=marcar)}
 
 
 def probar() -> None:
