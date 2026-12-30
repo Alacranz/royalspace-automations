@@ -2363,8 +2363,6 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
                        ult_usuario=excluded.ult_usuario, recordatorios=0, idioma=excluded.idioma, reintento=0""",
                   (page_id, psid, _pausa(res), 1 if aviso else 0,
                    int(time.time()), idioma))
-        if res.get("sin_interes") or res.get("solo_manana"):
-            _metrica(page_id, "sin_interes" if res.get("sin_interes") else "solo_manana")
         if res.get("sin_interes"):  # "Ya encontré", "No, gracias": no se le manda nada más
             c.execute("UPDATE fb_estado SET recordatorios=? WHERE page_id=? AND psid=?",
                       (N_RECORDATORIOS, page_id, psid))
@@ -2377,6 +2375,23 @@ def _contestar(page_id: str, psid: str, texto: str, mid: str, forzar: bool = Fal
         if res.get("no_conecta"):
             c.execute("UPDATE fb_estado SET reintento=? WHERE page_id=? AND psid=?",
                       (int(time.time()) + REINTENTO_MIN * 60, page_id, psid))
+    # Fuera del «with» de arriba: _metrica abre otra conexión y esperaría 30 s a la que ya está escribiendo, con todo el
+    # bot congelado (pasaba cada vez que alguien tocaba «Mañana» o «Ya encontré», 30-dic-2026).
+    if res.get("sin_interes") or res.get("solo_manana"):
+        _metrica(page_id, "sin_interes" if res.get("sin_interes") else "solo_manana")
+    with _lock:
+        escribio_mas = clave in _ultimo_mid
+    if escribio_mas and res.get("action") == "respond":
+        # La persona escribió otra cosa mientras la IA pensaba («Mañana» → «Ahorita si puede»): esta respuesta ya no
+        # aplica. No sale; la del mensaje nuevo contesta todo (lo anterior queda en el historial).
+        with _cfg["get_conn"]() as c:
+            c.execute("DELETE FROM messages WHERE id = (SELECT MAX(id) FROM messages WHERE subscriber_id=? AND role='assistant' "
+                      "AND content=?)", (_sid(page_id, psid), res.get("response") or ""))
+        _metrica(page_id, "reemplazada_por_mensaje_nuevo")
+        print(f"[messenger] {quien}: escribió algo más mientras la IA pensaba, contesto todo junto", flush=True)
+        for nombre in res.get("tags") or []:  # las etiquetas de lo que ya dijo sí quedan
+            _etiquetar_una_vez(page_id, psid, nombre)
+        return
     if _humano_activo(page_id, psid):  # la persona contestó mientras la IA pensaba: su respuesta no sale
         with _cfg["get_conn"]() as c:
             c.execute("DELETE FROM messages WHERE id = (SELECT MAX(id) FROM messages WHERE subscriber_id=? AND role='assistant' "

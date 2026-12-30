@@ -290,6 +290,27 @@ assert all(md._humano_activo(LUIS, f"n{k}") for k in range(3))                  
 entra("h9", "hola", 60, PAG); eco("h9", "Hola soy Angela", pag=PAG); assert not md._humano_activo(PAG, "h9")
 posts.clear(); md._contestar(PAG, "h9", "hola", "x7", forzar=True); assert salidas()
 
+# ── Escribe otra cosa mientras la IA piensa («Mañana» → «Ahorita si puede») ──
+print("\n════ Dos mensajes seguidos")
+def n_metrica(k, pag=PAG):
+    with main.get_conn() as c:
+        f = c.execute("SELECT SUM(n) FROM fb_metricas WHERE page_id=? AND clave=?", (pag, k)).fetchone()
+    return f[0] or 0
+# tocar «Mañana» no congela el bot: la métrica se guarda y no espera los 30 s de la base ocupada
+real_resp, md._cfg["responder"] = md._cfg["responder"], lambda req: {"action": "respond", "response": "Perfecto, mañana te escribo.", "language": "es", "solo_manana": True}
+antes, t0 = n_metrica("solo_manana"), time.time()
+posts.clear(); md._contestar(PAG, "q1", "Mañana", "y1", forzar=True)
+assert time.time() - t0 < 10, time.time() - t0
+assert n_metrica("solo_manana") == antes + 1 and salidas()
+md._cfg["responder"] = real_resp
+# llega otro mensaje mientras piensa: la primera respuesta no sale ni queda en el historial; la segunda sí
+def lenta2(**k):
+    md._ultimo_mid[(PAG, "q2")] = "y3"; return R("Perfecto, mañana te escribo para recordarte.")
+main._client.messages.create = lenta2; posts.clear(); md._contestar(PAG, "q2", "Mañana mejor, gracias", "y2", forzar=True)
+assert not salidas() and "mañana te escribo" not in str(hist("q2", PAG)) and "Mañana mejor" in str(hist("q2", PAG)), hist("q2", PAG)
+md._ultimo_mid.clear(); ia("Claro, llámanos ahora."); md._contestar(PAG, "q2", "quiero llamar ahorita si puede", "y3", forzar=True)
+assert salidas() and "llámanos ahora" in str(salidas())
+
 # ── Recordatorios a tiempo: una fila por página, y se mira el estado al momento de mandar ──
 print("\n════ Recordatorios por página")
 OTRA = "483631408161200"
